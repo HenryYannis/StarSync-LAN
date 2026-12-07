@@ -220,8 +220,26 @@ func (s *syncthingRunner) applyStarSyncConfig(myID string, hubs []hubEntry, isHu
 	cfg["devices"] = devices
 
 	// 3. Ensure default shared folder exists & is shared with hubs
+	// Note: `syncthing generate` creates a built-in "default" folder pointing to ~/Sync;
+	// replace it on first run with our portable ./StarSyncFiles folder.
 	folders, _ := cfg["folders"].([]any)
-	if len(folders) == 0 {
+	hasStarSyncFolder := false
+	onlySyncthingDefault := len(folders) == 1
+	for _, f := range folders {
+		if fm, ok := f.(map[string]any); ok {
+			id, _ := fm["id"].(string)
+			if id == defaultFolderID {
+				hasStarSyncFolder = true
+			}
+			if id != "default" {
+				onlySyncthingDefault = false
+			}
+		} else {
+			onlySyncthingDefault = false
+		}
+	}
+
+	if len(folders) == 0 || (!hasStarSyncFolder && onlySyncthingDefault) {
 		_ = os.MkdirAll(s.defaultDir, 0755)
 		folderDevs := []map[string]any{{"deviceID": myID}}
 		for _, hid := range peerHubIDs {
@@ -240,7 +258,7 @@ func (s *syncthingRunner) applyStarSyncConfig(myID string, hubs []hubEntry, isHu
 				"params": map[string]any{"cleanoutDays": "14"},
 			}
 		}
-		folders = append(folders, folder)
+		folders = []any{folder}
 	} else {
 		for _, f := range folders {
 			fm, ok := f.(map[string]any)

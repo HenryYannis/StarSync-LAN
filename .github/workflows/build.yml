@@ -21,6 +21,12 @@ jobs:
         with:
           go-version: '1.20'
 
+      - name: Generate app icon & Windows resource
+        run: |
+          go run genicon.go icon.go starsync.ico
+          go run github.com/akavel/rsrc@v0.10.2 -arch amd64 -ico starsync.ico -o rsrc_windows_amd64.syso
+          rm -f starsync.ico
+
       - name: Build StarSync.exe
         env:
           CGO_ENABLED: '0'

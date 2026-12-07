@@ -2,7 +2,7 @@
 
 **简体中文** | [繁體中文](README.zh-Hant.md) | [English](README.en.md)
 
-基于 Syncthing 的轻量级局域网多中心星型（Multi-Hub Star）文件同步工具 —— 专为告别 Wi-Fi 广播风暴而设计。
+基于 Syncthing 的轻量级局域网多中心星型（Multi-Hub Star）文件同步工具 —— 专为告别 Wi-Fi 广播风暴而设计。适用于小型公司、培训机构、电脑教室、实验室等数十台设备在同一局域网内的零配置团队文件同步。
 
 [![Build Portable ZIP](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml/badge.svg)](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml)
 ![Go Version](https://img.shields.io/badge/Go-1.20-00ADD8?logo=go&logoColor=white)

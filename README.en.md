@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [繁體中文](README.zh-Hant.md) | **English**
 
-A lightweight, zero-config, Multi-Hub Star Topology LAN file sync wrapper built on Syncthing — engineered to eliminate P2P broadcast storms on Wi-Fi networks.
+A lightweight, zero-config, Multi-Hub Star Topology LAN file sync wrapper built on Syncthing — engineered to eliminate P2P broadcast storms on Wi-Fi networks. Ideal for small businesses, training centers, computer classrooms, and labs syncing files across dozens of PCs on a local network.
 
 [![Build Portable ZIP](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml/badge.svg)](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml)
 ![Go Version](https://img.shields.io/badge/Go-1.20-00ADD8?logo=go&logoColor=white)
