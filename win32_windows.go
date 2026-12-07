@@ -102,7 +102,7 @@ const (
 	cmdExit      = 1003
 	cmdTutorial  = 1004
 
-	tutorialURL = "https://xbkjz.cn/posts/2026/12-07-starsync-lan-guide/"
+	tutorialURL = "https://xbkjz.cn/posts/2026/12-07-starsync-lan-tutorial/"
 )
 
 type wndClassExW struct {
