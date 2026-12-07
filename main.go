@@ -36,8 +36,16 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	isAutoStart := false
+	for _, arg := range os.Args[1:] {
+		if arg == "--autostart" {
+			isAutoStart = true
+			break
+		}
+	}
+
 	runner := newSyncthingRunner(exeDir)
-	if err := runner.start(ctx); err != nil {
+	if err := runner.start(ctx, !isAutoStart); err != nil {
 		showMessageBox("StarSync-LAN 启动失败", err.Error())
 		return
 	}

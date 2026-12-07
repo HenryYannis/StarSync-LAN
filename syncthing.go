@@ -81,7 +81,7 @@ func hidePath(path string) {
 	}
 }
 
-func (s *syncthingRunner) start(ctx context.Context) error {
+func (s *syncthingRunner) start(ctx context.Context, openUIOnReady bool) error {
 	if _, err := os.Stat(s.coreExe); err != nil {
 		return fmt.Errorf("未找到核心组件 syncthing.exe，请确保 core 目录完整: %w", err)
 	}
@@ -132,6 +132,9 @@ func (s *syncthingRunner) start(ctx context.Context) error {
 			}
 		}
 		_ = s.applyStarSyncConfig(myID, hubs, isHub)
+		if openUIOnReady {
+			openURL(syncthingAPIURL)
+		}
 		if isHub {
 			s.hubAutoAcceptLoop(ctx)
 		}

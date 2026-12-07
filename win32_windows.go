@@ -373,7 +373,7 @@ func setAutoStart(enable bool, exePath string) error {
 		return nil
 	}
 
-	quoted := `"` + exePath + `"`
+	quoted := `"` + exePath + `" --autostart`
 	u16, _ := syscall.UTF16FromString(quoted)
 	byteLen := uint32(len(u16) * 2)
 	r, _, _ = procRegSetValueExW.Call(
