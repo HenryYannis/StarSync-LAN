@@ -2,9 +2,9 @@
 
 # StarSync-LAN
 
-**A lightweight, zero-config, Multi-Hub Star Topology LAN file sync wrapper built on Syncthing — engineered to eliminate P2P broadcast storms on Wi-Fi networks.**
+**基于 Syncthing 的轻量级局域网多中心星型（Multi-Hub Star）文件同步工具 —— 专为告别 Wi-Fi 广播风暴而设计。**
 
-English | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md)
+简体中文 | [繁體中文](README.zh-Hant.md) | [English](README.en.md)
 
 [![Build Portable ZIP](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml/badge.svg)](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml)
 ![Go Version](https://img.shields.io/badge/Go-1.20-00ADD8?logo=go&logoColor=white)
@@ -15,79 +15,79 @@ English | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md)
 
 ---
 
-## Why StarSync-LAN?
+## 为什么做 StarSync-LAN？
 
-Traditional P2P sync tools (such as Resilio Sync, VerySync, or default full-mesh Syncthing) connect every device to every other device (**Full Mesh**). With $N$ devices on a shared Wi-Fi network, peer connections scale quadratically as $\frac{N(N-1)}{2}$:
+传统的 P2P 同步工具（如 Resilio Sync、微力同步或默认全网状配置的 Syncthing）会让局域网内的所有设备两两互连（**Full Mesh**）。当同一个 Wi-Fi 下有 $N$ 台设备时，连接数会按 $\frac{N(N-1)}{2}$ 爆炸式增长：
 
-- **35 PCs in Full Mesh** = **595** peer-to-peer connections, constant LAN discovery broadcasts, double Wi-Fi airtime consumption (`PC-A -> Router -> PC-B`), and consumer router NAT/CPU saturation.
-- **35 PCs in StarSync-LAN (3-Hub Star)** = **~100** connections, zero peer-to-peer chatter among leaf nodes, and high availability even if one hub is powered off.
+- **35 台电脑全网互连** = **595 对** P2P 连接、持续的局域网广播发现、双倍无线空口消耗（`电脑A -> 路由器 -> 电脑B`），直接拖垮家用/运营商路由器的转发性能与 Wi-Fi 体验。
+- **35 台电脑使用 StarSync-LAN（3 中心星型）** = 约 **100 对**连接，终端设备之间零互连风暴，且任意一台中心机离线时其余中心机仍可继续完成全网同步。
 
 ```text
-  Traditional Full Mesh (595 links)        StarSync-LAN Multi-Hub Star (~100 links)
+  传统全网状互连 (595 对连接)               StarSync-LAN 多中心星型 (~100 对连接)
         PC1 ─── PC2 ─── PC3                        Hub-1 ═══════ Hub-2
          │  ╲  ╱ │  ╲  ╱ │                        ╱  │  ╲       ╱  │  ╲
         PC4 ─── PC5 ─── PC6                     PC1 PC2 PC3   PC4 PC5 PC6
-   (Broadcast storm on Wi-Fi/Router)         (Leaf PCs only talk to Hubs)
+    (Wi-Fi 空口打满、广播风暴)                   (终端只连中心节点，零风暴)
 ```
 
 ---
 
-## Key Features
+## 核心特性
 
-- **Multi-Hub Star Topology**: List `2–3` reliable host PCs in `hubs.txt`. Leaf PCs only connect to hubs; hubs automatically mesh with each other and sync everything across the LAN.
-- **Zero-Click Auto-Pairing**: Eliminates Syncthing's tedious two-way manual approval. Leaf PCs auto-add hubs on startup, and hub PCs automatically accept LAN leaf devices and shared folders via the local REST API.
-- **Single Unified Portable Package**: One identical `.zip` for all machines — no separate server/client installers. All state, certs, and DB live in `./data`.
-- **Anti-Storm LAN Tuning**: Automatically disables Global Discovery, Relaying, NAT/UPnP, anonymous telemetry, and auto-upgrades, while capping folder concurrency to protect consumer routers.
-- **Ultra-Lightweight Native Win32 Tray**: Pure Go wrapper (no Electron, no Python runtime), instant startup, minimal RAM footprint, automatic `HKCU\...\Run` startup registration, and clean shutdown of child `syncthing.exe`.
-- **Broad Windows Compatibility**: Built with **Go 1.20** + **Syncthing v1.27.0** (auto-upgrade disabled), running smoothly on **Windows 7**, **Windows 10**, and **Windows 11**.
+- **多中心星型拓扑**：在 `hubs.txt` 中指定 `2~3` 台常开机的主力机作为中心节点（Hub）。终端机只连中心节点，中心节点之间自动互连并同步全网文件。
+- **零配置“无双向点击”配对**：彻底消除原版 Syncthing 繁琐的双向手动确认。终端机首次启动自动绑定中心节点，中心节点后台通过本地 REST API 自动放行局域网新设备与共享目录。
+- **全网统一绿色压缩包**：所有电脑使用完全相同的一份 `.zip`（不区分服务端/客户端安装包），所有配置、证书与索引数据库均保存在 `./data` 目录，解压即用。
+- **局域网防风暴调优**：自动关闭全局发现（Global Discovery）、公网中继（Relaying）、UPnP、匿名统计上报与自动升级，并限制并发扫盘数以保护普通路由器。
+- **极简原生 Win32 托盘**：纯 Go 编写（无 Electron/Python 运行库），老旧电脑秒开、极低内存占用，自动注册当前用户开机自启（`HKCU\...\Run`），退出时干净关闭子进程 `syncthing.exe`。
+- **全 Windows 兼容**：基于 **Go 1.20** + **Syncthing v1.27.0**（已禁用自动升级），同一份包兼容 **Windows 7 / Windows 10 / Windows 11**。
 
 ---
 
-## Quick Start (3 Steps)
+## 快速开始（3 步部署）
 
-1. **Download**: Grab `StarSync-LAN-windows-amd64.zip` from [GitHub Actions Artifacts](https://github.com/HenryYannis/StarSync-LAN/actions) (or [Releases](https://github.com/HenryYannis/StarSync-LAN/releases)) and extract it on `2–3` always-on/primary PCs (your Hubs).
-2. **Configure `hubs.txt`**:
-   - Double-click `StarSync.exe` on each Hub PC, then double-click the system tray icon to open `http://127.0.0.1:8384`.
-   - Copy each Hub's **Device ID** and paste them into `hubs.txt` (one ID per line).
-   - *(Optional)* Append a static LAN address after the ID for faster direct connection:
+1. **下载压缩包**：从 [GitHub Actions Artifacts](https://github.com/HenryYannis/StarSync-LAN/actions)（或 [Releases](https://github.com/HenryYannis/StarSync-LAN/releases)）下载 `StarSync-LAN-windows-amd64.zip`，解压到 `2~3` 台常开机的主力机（中心节点）上。
+2. **填写 `hubs.txt`**：
+   - 在这几台中心节点上双击运行 `StarSync.exe`，再双击右下角托盘图标打开 `http://127.0.0.1:8384`。
+   - 复制每台中心节点的**设备 ID（Device ID）**，填入 `hubs.txt`（每行一个 ID）。
+   - *（可选）* 在 ID 后空格附上固定内网地址，直连更快：
      ```text
      XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX tcp://192.168.1.100:22000
      ```
-3. **Deploy to All PCs**: Copy the entire `StarSync` folder (including the updated `hubs.txt`) to all remaining Windows PCs and double-click `StarSync.exe`. Every machine will auto-configure, auto-pair, and register auto-start.
+3. **批量分发**：将包含已填好 `hubs.txt` 的整个 `StarSync` 文件夹拷贝到其余所有电脑，每台双击运行一次 `StarSync.exe` 即可自动组网、自动配对并开启开机自启动。
 
 ---
 
-## Tray Controls & Portable Layout
+## 托盘操作与目录结构
 
-- **Double-click tray icon**: Opens `http://127.0.0.1:8384` in your default browser to inspect connected devices, sync progress, or change the synced folder path.
-- **Right-click tray menu**:
-  - `打开管理界面 (127.0.0.1:8384)` — Open Web UI
-  - `开机自启动` — Toggle auto-start on Windows boot
-  - `退出 StarSync` — Cleanly shut down both the tray app and `syncthing.exe`
+- **双击托盘图标**：在默认浏览器打开 `http://127.0.0.1:8384`，可查看已连接设备、同步进度或修改同步文件夹路径。
+- **右键菜单**：
+  - `打开管理界面 (127.0.0.1:8384)`
+  - `开机自启动`（支持一键勾选/取消）
+  - `退出 StarSync`（同步安全停止后台 `syncthing.exe`）
 
 ```text
 StarSync/
-├── StarSync.exe       # Pure Go 1.20 Win32 tray launcher
-├── syncthing.exe      # Bundled Syncthing v1.27.0 core
-├── hubs.txt           # List of Hub Device IDs (2–3 recommended)
-├── StarSyncFiles/     # Default bidirectional shared folder (customizable in Web UI)
-└── data/              # Auto-generated portable config, certs, and index DB
+├── StarSync.exe       # 纯 Go 1.20 原生 Win32 托盘启动器
+├── syncthing.exe      # 内置 Syncthing v1.27.0 内核
+├── hubs.txt           # 中心节点 Device ID 名单（建议 2~3 台）
+├── StarSyncFiles/     # 默认双向同步目录（可在网页端随时更改）
+└── data/              # 首次运行自动生成的便携配置、证书与索引库
 ```
 
 ---
 
-## Build from Source
+## 从源码编译
 
-No local Go toolchain is required if you use GitHub Actions (`.github/workflows/build.yml`). To cross-compile manually with **Go 1.20**:
+使用内置的 GitHub Actions（`.github/workflows/build.yml`）即可在云端自动编译打包，无需本地环境。如需手动交叉编译，请使用 **Go 1.20**：
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui -s -w" -o StarSync.exe .
 ```
 
-Place `syncthing.exe` (v1.27.0 for Windows 7 compatibility) alongside `StarSync.exe`.
+将编译出的 `StarSync.exe` 与 `syncthing.exe`（v1.27.0 以兼容 Win 7）放在同一目录即可运行。
 
 ---
 
-## Credits
+## 致谢
 
-Built on top of the open-source [Syncthing](https://syncthing.net/) project (MPL-2.0).
+本项目核心同步引擎基于开源项目 [Syncthing](https://syncthing.net/)（MPL-2.0 协议）。
