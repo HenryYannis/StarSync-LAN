@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -41,6 +42,8 @@ var (
 	procGetWindowTextW      = user32.NewProc("GetWindowTextW")
 	procGetClassNameW       = user32.NewProc("GetClassNameW")
 	procIsWindowVisible     = user32.NewProc("IsWindowVisible")
+	procSetWindowPos        = user32.NewProc("SetWindowPos")
+	procShowWindow          = user32.NewProc("ShowWindow")
 
 	procShellNotifyIconW = shell32.NewProc("Shell_NotifyIconW")
 	procShellExecuteW    = shell32.NewProc("ShellExecuteW")
@@ -158,6 +161,10 @@ func showMessageBox(title, text string) {
 func openURL(url string) {
 	if browser := findAppModeBrowser(); browser != "" {
 		w, h, x, y := centeredWindowRect()
+		if existing := findWebUIWindows(); len(existing) > 0 {
+			positionWebUIWindow(existing[0], w, h, x, y)
+			return
+		}
 		cmd := exec.Command(
 			browser,
 			"--app="+url,
@@ -165,12 +172,33 @@ func openURL(url string) {
 			fmt.Sprintf("--window-position=%d,%d", x, y),
 		)
 		if err := cmd.Start(); err == nil {
+			go enforceCenteredWindow(w, h, x, y)
 			return
 		}
 	}
 	verb, _ := syscall.UTF16PtrFromString("open")
 	target, _ := syscall.UTF16PtrFromString(url)
 	procShellExecuteW.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(target)), 0, 0, swShowNormal)
+}
+
+func enforceCenteredWindow(w, h, x, y int) {
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if wins := findWebUIWindows(); len(wins) > 0 {
+			positionWebUIWindow(wins[0], w, h, x, y)
+			return
+		}
+		time.Sleep(80 * time.Millisecond)
+	}
+}
+
+func positionWebUIWindow(hwnd uintptr, w, h, x, y int) {
+	const swRestore = 9
+	const swpNoZOrder = 0x0004
+	const swpShowWindow = 0x0040
+	procShowWindow.Call(hwnd, swRestore)
+	procSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(w), uintptr(h), swpNoZOrder|swpShowWindow)
+	procSetForegroundWindow.Call(hwnd)
 }
 
 func centeredWindowRect() (w, h, x, y int) {
@@ -202,6 +230,13 @@ func centeredWindowRect() (w, h, x, y int) {
 }
 
 func closeWebUIWindow() {
+	for _, hwnd := range findWebUIWindows() {
+		procPostMessageW.Call(hwnd, wmClose, 0, 0)
+	}
+}
+
+func findWebUIWindows() []uintptr {
+	var found []uintptr
 	cb := syscall.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
 		visible, _, _ := procIsWindowVisible.Call(hwnd)
 		if visible == 0 {
@@ -220,12 +255,13 @@ func closeWebUIWindow() {
 			return 1
 		}
 		title := syscall.UTF16ToString(titleBuf[:nTitle])
-		if strings.HasSuffix(title, "| Syncthing") || title == "Syncthing" {
-			procPostMessageW.Call(hwnd, wmClose, 0, 0)
+		if strings.HasSuffix(title, "| Syncthing") || title == "Syncthing" || title == "127.0.0.1:8384" {
+			found = append(found, hwnd)
 		}
 		return 1
 	})
 	procEnumWindows.Call(cb, 0)
+	return found
 }
 
 func findAppModeBrowser() string {
