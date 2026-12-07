@@ -3,16 +3,21 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 	"unsafe"
 )
+
+var appVersion = "v1.0.0"
 
 var (
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
@@ -97,12 +102,15 @@ const (
 	keySetValue     = 0x0002
 	regSZ           = 1
 
-	cmdOpenUI    = 1001
-	cmdAutoStart = 1002
-	cmdExit      = 1003
-	cmdTutorial  = 1004
+	cmdOpenUI      = 1001
+	cmdAutoStart   = 1002
+	cmdExit        = 1003
+	cmdTutorial    = 1004
+	cmdCheckUpdate = 1005
 
-	tutorialURL = "https://xbkjz.cn/posts/2026/12-07-starsync-lan-tutorial/"
+	tutorialURL   = "https://xbkjz.cn/posts/2026/12-07-starsync-lan-tutorial/"
+	downloadMirror = "https://files.xbkjz.cn/apps/starsync-lan/"
+	githubLatestAPI = "https://api.github.com/repos/HenryYannis/StarSync-LAN/releases/latest"
 )
 
 type wndClassExW struct {
@@ -166,6 +174,80 @@ func showMessageBox(title, text string) {
 	t, _ := syscall.UTF16PtrFromString(title)
 	m, _ := syscall.UTF16PtrFromString(text)
 	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), 0x10)
+}
+
+func showInfoBox(title, text string) {
+	t, _ := syscall.UTF16PtrFromString(title)
+	m, _ := syscall.UTF16PtrFromString(text)
+	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), 0x40)
+}
+
+func askYesNo(title, text string) bool {
+	const idYes = 6
+	t, _ := syscall.UTF16PtrFromString(title)
+	m, _ := syscall.UTF16PtrFromString(text)
+	ret, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), 0x44)
+	return ret == idYes
+}
+
+func checkForUpdates() {
+	client := &http.Client{Timeout: 5 * time.Second}
+	req, err := http.NewRequest("GET", githubLatestAPI, nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("User-Agent", "StarSync-LAN/"+appVersion)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		if askYesNo("检查更新", "暂时无法连接 GitHub 检查最新版本。\n\n是否直接打开国内镜像下载页查看？") {
+			openExternalURL(downloadMirror)
+		}
+		return
+	}
+	defer resp.Body.Close()
+
+	var release struct {
+		TagName string `json:"tag_name"`
+	}
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&release) != nil || release.TagName == "" {
+		if askYesNo("检查更新", "暂时无法获取 GitHub 最新发布信息。\n\n是否直接打开国内镜像下载页查看？") {
+			openExternalURL(downloadMirror)
+		}
+		return
+	}
+
+	if isNewerVersion(release.TagName, appVersion) {
+		msg := fmt.Sprintf("发现新版本 %s（当前版本 %s）。\n\n是否前往国内镜像页面下载更新？", release.TagName, appVersion)
+		if askYesNo("发现新版本", msg) {
+			openExternalURL(downloadMirror)
+		}
+		return
+	}
+
+	showInfoBox("检查更新", fmt.Sprintf("当前已是最新版本 (%s)。", appVersion))
+}
+
+func isNewerVersion(latest, current string) bool {
+	parse := func(v string) [3]int {
+		v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+		parts := strings.Split(v, ".")
+		var res [3]int
+		for i := 0; i < 3 && i < len(parts); i++ {
+			numStr := strings.SplitN(parts[i], "-", 2)[0]
+			n, _ := strconv.Atoi(numStr)
+			res[i] = n
+		}
+		return res
+	}
+	l := parse(latest)
+	c := parse(current)
+	for i := 0; i < 3; i++ {
+		if l[i] != c[i] {
+			return l[i] > c[i]
+		}
+	}
+	return false
 }
 
 type browseInfoW struct {
@@ -442,6 +524,8 @@ func runTray(iconPath, exePath string, onOpenUI, onExit func()) {
 				_ = setAutoStart(!enabled, app.exePath)
 			case cmdTutorial:
 				openExternalURL(tutorialURL)
+			case cmdCheckUpdate:
+				go checkForUpdates()
 			case cmdExit:
 				app.removeTrayIcon()
 				if app.onExit != nil {
@@ -519,6 +603,7 @@ func (a *trayApp) showContextMenu(hwnd uintptr) {
 	openText, _ := syscall.UTF16PtrFromString("打开管理界面 (127.0.0.1:8384)")
 	autoText, _ := syscall.UTF16PtrFromString("开机自启动")
 	tutText, _ := syscall.UTF16PtrFromString("使用教程")
+	updText, _ := syscall.UTF16PtrFromString(fmt.Sprintf("检查更新 (%s)", appVersion))
 	exitText, _ := syscall.UTF16PtrFromString("退出 StarSync")
 
 	procAppendMenuW.Call(hMenu, mfString, cmdOpenUI, uintptr(unsafe.Pointer(openText)))
@@ -528,6 +613,7 @@ func (a *trayApp) showContextMenu(hwnd uintptr) {
 	}
 	procAppendMenuW.Call(hMenu, autoFlags, cmdAutoStart, uintptr(unsafe.Pointer(autoText)))
 	procAppendMenuW.Call(hMenu, mfString, cmdTutorial, uintptr(unsafe.Pointer(tutText)))
+	procAppendMenuW.Call(hMenu, mfString, cmdCheckUpdate, uintptr(unsafe.Pointer(updText)))
 	procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
 	procAppendMenuW.Call(hMenu, mfString, cmdExit, uintptr(unsafe.Pointer(exitText)))
 

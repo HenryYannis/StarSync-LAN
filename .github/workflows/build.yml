@@ -42,7 +42,11 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           mkdir -p dist/StarSync
-          go build -ldflags="-H windowsgui -s -w" -o dist/StarSync/StarSync.exe .
+          LDFLAGS="-H windowsgui -s -w"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            LDFLAGS="${LDFLAGS} -X main.appVersion=${GITHUB_REF_NAME}"
+          fi
+          go build -ldflags="${LDFLAGS}" -o dist/StarSync/StarSync.exe .
 
       - name: Download Syncthing v1.27.0 (Windows 7 compatible)
         run: |
