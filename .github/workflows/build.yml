@@ -41,8 +41,9 @@ jobs:
           SYNCTHING_VER="v1.27.0"
           curl -fSL -o syncthing.zip "https://github.com/syncthing/syncthing/releases/download/${SYNCTHING_VER}/syncthing-windows-amd64-${SYNCTHING_VER}.zip"
           unzip -q syncthing.zip
-          cp "syncthing-windows-amd64-${SYNCTHING_VER}/syncthing.exe" dist/StarSync/syncthing.exe
-          cp hubs.txt README.md dist/StarSync/
+          mkdir -p dist/StarSync/core
+          cp "syncthing-windows-amd64-${SYNCTHING_VER}/syncthing.exe" dist/StarSync/core/syncthing.exe
+          cp hubs.txt dist/StarSync/
 
       - name: Package portable ZIP
         run: |

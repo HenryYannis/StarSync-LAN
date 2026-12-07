@@ -50,19 +50,40 @@ type syncthingRunner struct {
 }
 
 func newSyncthingRunner(exeDir string) *syncthingRunner {
+	coreDir := filepath.Join(exeDir, "core")
+	coreExe := filepath.Join(coreDir, "syncthing.exe")
+	if _, err := os.Stat(coreExe); err == nil {
+		hidePath(coreDir)
+	} else {
+		coreExe = filepath.Join(exeDir, "syncthing.exe")
+	}
 	return &syncthingRunner{
 		exeDir:     exeDir,
 		dataDir:    filepath.Join(exeDir, "data"),
-		coreExe:    filepath.Join(exeDir, "syncthing.exe"),
+		coreExe:    coreExe,
 		hubsFile:   filepath.Join(exeDir, "hubs.txt"),
 		defaultDir: filepath.Join(exeDir, "StarSyncFiles"),
 		client:     &http.Client{Timeout: 5 * time.Second},
 	}
 }
 
+func hidePath(path string) {
+	p, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return
+	}
+	attrs, err := syscall.GetFileAttributes(p)
+	if err != nil {
+		return
+	}
+	if attrs&syscall.FILE_ATTRIBUTE_HIDDEN == 0 {
+		_ = syscall.SetFileAttributes(p, attrs|syscall.FILE_ATTRIBUTE_HIDDEN)
+	}
+}
+
 func (s *syncthingRunner) start(ctx context.Context) error {
 	if _, err := os.Stat(s.coreExe); err != nil {
-		return fmt.Errorf("未找到 syncthing.exe，请确保它与 StarSync.exe 在同一目录: %w", err)
+		return fmt.Errorf("未找到核心组件 syncthing.exe，请确保 core 目录完整: %w", err)
 	}
 	if err := os.MkdirAll(s.dataDir, 0755); err != nil {
 		return err
@@ -183,6 +204,17 @@ func (s *syncthingRunner) applyStarSyncConfig(myID string, hubs []hubEntry, isHu
 		opts["autoUpgradeIntervalH"] = 0
 		opts["localAnnounceEnabled"] = true
 		opts["maxFolderConcurrency"] = 2
+
+		// Acknowledge the localhost-only GUI auth warning banner by default
+		if rawIDs, ok := opts["unackedNotificationIDs"].([]any); ok {
+			filtered := make([]string, 0, len(rawIDs))
+			for _, id := range rawIDs {
+				if s, ok := id.(string); ok && s != "authenticationUserAndPassword" {
+					filtered = append(filtered, s)
+				}
+			}
+			opts["unackedNotificationIDs"] = filtered
+		}
 	}
 
 	// 2. Ensure all hub devices (excluding self) are configured
