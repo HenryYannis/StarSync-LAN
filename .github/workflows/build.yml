@@ -12,6 +12,14 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goarch: amd64
+            pkg: win64
+          - goarch: '386'
+            pkg: win32
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -24,14 +32,14 @@ jobs:
       - name: Generate app icon & Windows resource
         run: |
           go run genicon.go icon.go starsync.ico
-          go run github.com/akavel/rsrc@v0.10.2 -arch amd64 -ico starsync.ico -o rsrc_windows_amd64.syso
+          go run github.com/akavel/rsrc@v0.10.2 -arch ${{ matrix.goarch }} -ico starsync.ico -o rsrc_windows_${{ matrix.goarch }}.syso
           rm -f starsync.ico
 
       - name: Build StarSync.exe
         env:
           CGO_ENABLED: '0'
           GOOS: windows
-          GOARCH: amd64
+          GOARCH: ${{ matrix.goarch }}
         run: |
           mkdir -p dist/StarSync
           go build -ldflags="-H windowsgui -s -w" -o dist/StarSync/StarSync.exe .
@@ -39,26 +47,27 @@ jobs:
       - name: Download Syncthing v1.27.0 (Windows 7 compatible)
         run: |
           SYNCTHING_VER="v1.27.0"
-          curl -fSL -o syncthing.zip "https://github.com/syncthing/syncthing/releases/download/${SYNCTHING_VER}/syncthing-windows-amd64-${SYNCTHING_VER}.zip"
+          ST_ARCH="${{ matrix.goarch }}"
+          curl -fSL -o syncthing.zip "https://github.com/syncthing/syncthing/releases/download/${SYNCTHING_VER}/syncthing-windows-${ST_ARCH}-${SYNCTHING_VER}.zip"
           unzip -q syncthing.zip
           mkdir -p dist/StarSync/core
-          cp "syncthing-windows-amd64-${SYNCTHING_VER}/syncthing.exe" dist/StarSync/core/syncthing.exe
+          cp "syncthing-windows-${ST_ARCH}-${SYNCTHING_VER}/syncthing.exe" dist/StarSync/core/syncthing.exe
           cp hubs.txt dist/StarSync/
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: StarSync-LAN-windows-amd64
+          name: StarSync-LAN-${{ matrix.pkg }}
           path: dist
 
       - name: Package portable ZIP for Release
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           cd dist
-          zip -r ../StarSync-LAN-windows-amd64.zip StarSync
+          zip -r ../StarSync-LAN-${{ matrix.pkg }}.zip StarSync
 
       - name: Create Release on Tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: StarSync-LAN-windows-amd64.zip
+          files: StarSync-LAN-${{ matrix.pkg }}.zip

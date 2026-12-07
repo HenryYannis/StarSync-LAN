@@ -42,7 +42,7 @@
 
 ## 快速开始（3 步部署）
 
-1. **下载压缩包**：从 [GitHub Actions Artifacts](https://github.com/HenryYannis/StarSync-LAN/actions)（或 [Releases](https://github.com/HenryYannis/StarSync-LAN/releases)）下载 `StarSync-LAN-windows-amd64.zip`，解压到 `2~3` 台常开机的主力机（中心节点）上。
+1. **下载压缩包**：从 [GitHub Actions Artifacts](https://github.com/HenryYannis/StarSync-LAN/actions)（或 [Releases](https://github.com/HenryYannis/StarSync-LAN/releases)）下载 `StarSync-LAN-win64.zip`（64 位）或 `StarSync-LAN-win32.zip`（32 位，兼容老式设备与混用环境），解压到 `2~3` 台常开机的主力机（中心节点）上。
 2. **填写 `hubs.txt`**：
    - 在这几台中心节点上双击运行 `StarSync.exe`，再双击右下角托盘图标打开 `http://127.0.0.1:8384`。
    - 复制每台中心节点的**设备 ID（Device ID）**，填入 `hubs.txt`（每行一个 ID）。

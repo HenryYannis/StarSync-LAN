@@ -42,7 +42,7 @@ Traditional P2P sync tools (such as Resilio Sync, VerySync, or default full-mesh
 
 ## Quick Start (3 Steps)
 
-1. **Download**: Grab `StarSync-LAN-windows-amd64.zip` from [GitHub Actions Artifacts](https://github.com/HenryYannis/StarSync-LAN/actions) (or [Releases](https://github.com/HenryYannis/StarSync-LAN/releases)) and extract it on `2–3` always-on/primary PCs (your Hubs).
+1. **Download**: Grab `StarSync-LAN-win64.zip` (64-bit) or `StarSync-LAN-win32.zip` (32-bit, for legacy/mixed PCs) from [GitHub Actions Artifacts](https://github.com/HenryYannis/StarSync-LAN/actions) (or [Releases](https://github.com/HenryYannis/StarSync-LAN/releases)) and extract it on `2–3` always-on/primary PCs (your Hubs).
 2. **Configure `hubs.txt`**:
    - Double-click `StarSync.exe` on each Hub PC, then double-click the system tray icon to open `http://127.0.0.1:8384`.
    - Copy each Hub's **Device ID** and paste them into `hubs.txt` (one ID per line).
