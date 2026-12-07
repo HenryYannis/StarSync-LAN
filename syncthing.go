@@ -90,11 +90,9 @@ func (s *syncthingRunner) start(ctx context.Context) error {
 	}
 
 	configPath := filepath.Join(s.dataDir, "config.xml")
+	isFirstRun := false
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
-		if dir, ok := pickFolder("请选择 StarSync 同步文件夹（用于存放和同步共享文件）"); ok && dir != "" {
-			s.chosenDir = filepath.Clean(dir)
-			s.hasChosenDir = true
-		}
+		isFirstRun = true
 		genCmd := exec.Command(s.coreExe, "generate", "--home="+s.dataDir)
 		genCmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
 		if out, err := genCmd.CombinedOutput(); err != nil {
@@ -132,6 +130,15 @@ func (s *syncthingRunner) start(ctx context.Context) error {
 			}
 		}
 		_ = s.applyStarSyncConfig(myID, hubs, isHub)
+		if isFirstRun {
+			openURL(syncthingAPIURL)
+			time.Sleep(1 * time.Second)
+			if dir, ok := pickFolder("请选择 StarSync 同步文件夹（用于存放和同步共享文件）"); ok && dir != "" {
+				s.chosenDir = filepath.Clean(dir)
+				s.hasChosenDir = true
+				_ = s.applyStarSyncConfig(myID, hubs, isHub)
+			}
+		}
 		if isHub {
 			s.hubAutoAcceptLoop(ctx)
 		}
