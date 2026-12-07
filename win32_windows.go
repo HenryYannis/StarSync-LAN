@@ -187,13 +187,8 @@ func pickFolder(title string) (string, bool) {
 	procCoInitializeEx.Call(0, coinitApartmentThreaded)
 
 	titlePtr, _ := syscall.UTF16PtrFromString(title)
-	var owner uintptr
-	if wins := findWebUIWindows(); len(wins) > 0 {
-		owner = wins[0]
-	}
 	var displayBuf [260]uint16
 	bi := browseInfoW{
-		hwndOwner:      owner,
 		pszDisplayName: &displayBuf[0],
 		lpszTitle:      titlePtr,
 		ulFlags:        bifReturnOnlyFSDirs | bifNewDialogStyle,
