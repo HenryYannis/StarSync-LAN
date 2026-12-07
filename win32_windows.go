@@ -100,6 +100,9 @@ const (
 	cmdOpenUI    = 1001
 	cmdAutoStart = 1002
 	cmdExit      = 1003
+	cmdTutorial  = 1004
+
+	tutorialURL = "https://xbkjz.cn/posts/2026/12-07-starsync-lan-guide/"
 )
 
 type wndClassExW struct {
@@ -206,6 +209,12 @@ func pickFolder(title string) (string, bool) {
 		return "", false
 	}
 	return syscall.UTF16ToString(pathBuf[:]), true
+}
+
+func openExternalURL(url string) {
+	verb, _ := syscall.UTF16PtrFromString("open")
+	target, _ := syscall.UTF16PtrFromString(url)
+	procShellExecuteW.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(target)), 0, 0, swShowNormal)
 }
 
 func openURL(url string) {
@@ -431,6 +440,8 @@ func runTray(iconPath, exePath string, onOpenUI, onExit func()) {
 			case cmdAutoStart:
 				enabled := isAutoStartEnabled()
 				_ = setAutoStart(!enabled, app.exePath)
+			case cmdTutorial:
+				openExternalURL(tutorialURL)
 			case cmdExit:
 				app.removeTrayIcon()
 				if app.onExit != nil {
@@ -507,6 +518,7 @@ func (a *trayApp) showContextMenu(hwnd uintptr) {
 
 	openText, _ := syscall.UTF16PtrFromString("打开管理界面 (127.0.0.1:8384)")
 	autoText, _ := syscall.UTF16PtrFromString("开机自启动")
+	tutText, _ := syscall.UTF16PtrFromString("使用教程")
 	exitText, _ := syscall.UTF16PtrFromString("退出 StarSync")
 
 	procAppendMenuW.Call(hMenu, mfString, cmdOpenUI, uintptr(unsafe.Pointer(openText)))
@@ -515,6 +527,7 @@ func (a *trayApp) showContextMenu(hwnd uintptr) {
 		autoFlags |= mfChecked
 	}
 	procAppendMenuW.Call(hMenu, autoFlags, cmdAutoStart, uintptr(unsafe.Pointer(autoText)))
+	procAppendMenuW.Call(hMenu, mfString, cmdTutorial, uintptr(unsafe.Pointer(tutText)))
 	procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
 	procAppendMenuW.Call(hMenu, mfString, cmdExit, uintptr(unsafe.Pointer(exitText)))
 
