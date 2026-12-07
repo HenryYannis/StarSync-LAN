@@ -1,0 +1,56 @@
+name: Build StarSync-LAN Portable (Win7/10/11)
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.20 (Windows 7 compatible)
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.20'
+
+      - name: Build StarSync.exe
+        env:
+          CGO_ENABLED: '0'
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          mkdir -p dist/StarSync
+          go build -ldflags="-H windowsgui -s -w" -o dist/StarSync/StarSync.exe .
+
+      - name: Download Syncthing v1.27.0 (Windows 7 compatible)
+        run: |
+          SYNCTHING_VER="v1.27.0"
+          curl -fSL -o syncthing.zip "https://github.com/syncthing/syncthing/releases/download/${SYNCTHING_VER}/syncthing-windows-amd64-${SYNCTHING_VER}.zip"
+          unzip -q syncthing.zip
+          cp "syncthing-windows-amd64-${SYNCTHING_VER}/syncthing.exe" dist/StarSync/syncthing.exe
+          cp hubs.txt README.md dist/StarSync/
+
+      - name: Package portable ZIP
+        run: |
+          cd dist
+          zip -r ../StarSync-LAN-windows-amd64.zip StarSync
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StarSync-LAN-windows-amd64
+          path: StarSync-LAN-windows-amd64.zip
+
+      - name: Create Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: StarSync-LAN-windows-amd64.zip

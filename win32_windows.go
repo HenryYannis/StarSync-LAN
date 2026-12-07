@@ -1,0 +1,337 @@
+//go:build windows
+
+package main
+
+import (
+	"syscall"
+	"unsafe"
+)
+
+var (
+	kernel32 = syscall.NewLazyDLL("kernel32.dll")
+	user32   = syscall.NewLazyDLL("user32.dll")
+	shell32  = syscall.NewLazyDLL("shell32.dll")
+	advapi32 = syscall.NewLazyDLL("advapi32.dll")
+
+	procCreateMutexW        = kernel32.NewProc("CreateMutexW")
+	procGetModuleHandleW    = kernel32.NewProc("GetModuleHandleW")
+	procRegisterClassExW    = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW     = user32.NewProc("CreateWindowExW")
+	procDefWindowProcW      = user32.NewProc("DefWindowProcW")
+	procGetMessageW         = user32.NewProc("GetMessageW")
+	procTranslateMessage    = user32.NewProc("TranslateMessage")
+	procDispatchMessageW    = user32.NewProc("DispatchMessageW")
+	procPostQuitMessage     = user32.NewProc("PostQuitMessage")
+	procCreatePopupMenu     = user32.NewProc("CreatePopupMenu")
+	procAppendMenuW         = user32.NewProc("AppendMenuW")
+	procTrackPopupMenu      = user32.NewProc("TrackPopupMenu")
+	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+	procGetCursorPos        = user32.NewProc("GetCursorPos")
+	procDestroyMenu         = user32.NewProc("DestroyMenu")
+	procLoadImageW          = user32.NewProc("LoadImageW")
+	procPostMessageW        = user32.NewProc("PostMessageW")
+	procMessageBoxW         = user32.NewProc("MessageBoxW")
+
+	procShellNotifyIconW = shell32.NewProc("Shell_NotifyIconW")
+	procShellExecuteW    = shell32.NewProc("ShellExecuteW")
+
+	procRegOpenKeyExW    = advapi32.NewProc("RegOpenKeyExW")
+	procRegSetValueExW   = advapi32.NewProc("RegSetValueExW")
+	procRegDeleteValueW  = advapi32.NewProc("RegDeleteValueW")
+	procRegQueryValueExW = advapi32.NewProc("RegQueryValueExW")
+	procRegCloseKey      = advapi32.NewProc("RegCloseKey")
+)
+
+const (
+	errorAlreadyExists = 183
+
+	wmDestroy       = 0x0002
+	wmCommand       = 0x0111
+	wmUser          = 0x0400
+	wmTrayCallback  = wmUser + 1
+	wmLButtonDblClk = 0x0203
+	wmRButtonUp     = 0x0205
+
+	nimAdd    = 0x00000000
+	nimModify = 0x00000001
+	nimDelete = 0x00000002
+
+	nifMessage = 0x00000001
+	nifIcon    = 0x00000002
+	nifTip     = 0x00000004
+
+	imageIcon       = 1
+	lrLoadFromFile  = 0x00000010
+	lrDefaultSize   = 0x00000040
+	mfString        = 0x00000000
+	mfChecked       = 0x00000008
+	mfSeparator     = 0x00000800
+	tpmRightButton  = 0x0002
+	tpmBottomAlign  = 0x0020
+	swShowNormal    = 1
+	createNoWindow  = 0x08000000
+
+	hkeyCurrentUser = uintptr(0x80000001)
+	keyRead         = 0x20019
+	keySetValue     = 0x0002
+	regSZ           = 1
+
+	cmdOpenUI    = 1001
+	cmdAutoStart = 1002
+	cmdExit      = 1003
+)
+
+type wndClassExW struct {
+	cbSize        uint32
+	style         uint32
+	lpfnWndProc   uintptr
+	cbClsExtra    int32
+	cbWndExtra    int32
+	hInstance     uintptr
+	hIcon         uintptr
+	hCursor       uintptr
+	hbrBackground uintptr
+	lpszMenuName  *uint16
+	lpszClassName *uint16
+	hIconSm       uintptr
+}
+
+type point struct {
+	x int32
+	y int32
+}
+
+type msg struct {
+	hwnd    uintptr
+	message uint32
+	wParam  uintptr
+	lParam  uintptr
+	time    uint32
+	pt      point
+}
+
+type notifyIconDataW struct {
+	cbSize           uint32
+	hWnd             uintptr
+	uID              uint32
+	uFlags           uint32
+	uCallbackMessage uint32
+	hIcon            uintptr
+	szTip            [128]uint16
+	dwState          uint32
+	dwStateMask      uint32
+	szInfo           [256]uint16
+	uVersion         uint32
+	szInfoTitle      [64]uint16
+	dwInfoFlags      uint32
+}
+
+func acquireSingleInstance(name string) (uintptr, bool) {
+	p, _ := syscall.UTF16PtrFromString(name)
+	h, _, err := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(p)))
+	if h == 0 {
+		return 0, false
+	}
+	if errno, ok := err.(syscall.Errno); ok && errno == errorAlreadyExists {
+		return h, false
+	}
+	return h, true
+}
+
+func showMessageBox(title, text string) {
+	t, _ := syscall.UTF16PtrFromString(title)
+	m, _ := syscall.UTF16PtrFromString(text)
+	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), 0x10)
+}
+
+func openURL(url string) {
+	verb, _ := syscall.UTF16PtrFromString("open")
+	target, _ := syscall.UTF16PtrFromString(url)
+	procShellExecuteW.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(target)), 0, 0, swShowNormal)
+}
+
+const runSubKey = `Software\Microsoft\Windows\CurrentVersion\Run`
+const appRegName = "StarSyncLAN"
+
+func isAutoStartEnabled() bool {
+	subKey, _ := syscall.UTF16PtrFromString(runSubKey)
+	valName, _ := syscall.UTF16PtrFromString(appRegName)
+	var hKey uintptr
+	r, _, _ := procRegOpenKeyExW.Call(hkeyCurrentUser, uintptr(unsafe.Pointer(subKey)), 0, keyRead, uintptr(unsafe.Pointer(&hKey)))
+	if r != 0 {
+		return false
+	}
+	defer procRegCloseKey.Call(hKey)
+	r, _, _ = procRegQueryValueExW.Call(hKey, uintptr(unsafe.Pointer(valName)), 0, 0, 0, 0)
+	return r == 0
+}
+
+func setAutoStart(enable bool, exePath string) error {
+	subKey, _ := syscall.UTF16PtrFromString(runSubKey)
+	valName, _ := syscall.UTF16PtrFromString(appRegName)
+	var hKey uintptr
+	r, _, _ := procRegOpenKeyExW.Call(hkeyCurrentUser, uintptr(unsafe.Pointer(subKey)), 0, keySetValue, uintptr(unsafe.Pointer(&hKey)))
+	if r != 0 {
+		return syscall.Errno(r)
+	}
+	defer procRegCloseKey.Call(hKey)
+
+	if !enable {
+		r, _, _ = procRegDeleteValueW.Call(hKey, uintptr(unsafe.Pointer(valName)))
+		if r != 0 && r != 2 { // 2 = ERROR_FILE_NOT_FOUND
+			return syscall.Errno(r)
+		}
+		return nil
+	}
+
+	quoted := `"` + exePath + `"`
+	u16, _ := syscall.UTF16FromString(quoted)
+	byteLen := uint32(len(u16) * 2)
+	r, _, _ = procRegSetValueExW.Call(
+		hKey,
+		uintptr(unsafe.Pointer(valName)),
+		0,
+		regSZ,
+		uintptr(unsafe.Pointer(&u16[0])),
+		uintptr(byteLen),
+	)
+	if r != 0 {
+		return syscall.Errno(r)
+	}
+	return nil
+}
+
+type trayApp struct {
+	hwnd      uintptr
+	icon      uintptr
+	exePath   string
+	onOpenUI  func()
+	onExit    func()
+}
+
+func runTray(iconPath, exePath string, onOpenUI, onExit func()) {
+	app := &trayApp{
+		exePath:  exePath,
+		onOpenUI: onOpenUI,
+		onExit:   onExit,
+	}
+
+	hInst, _, _ := procGetModuleHandleW.Call(0)
+	className, _ := syscall.UTF16PtrFromString("StarSyncTrayClass")
+	iconPathPtr, _ := syscall.UTF16PtrFromString(iconPath)
+	app.icon, _, _ = procLoadImageW.Call(0, uintptr(unsafe.Pointer(iconPathPtr)), imageIcon, 0, 0, lrLoadFromFile|lrDefaultSize)
+
+	wndProc := syscall.NewCallback(func(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
+		switch uMsg {
+		case wmTrayCallback:
+			switch uint32(lParam) {
+			case wmLButtonDblClk:
+				if app.onOpenUI != nil {
+					app.onOpenUI()
+				}
+			case wmRButtonUp:
+				app.showContextMenu(hwnd)
+			}
+			return 0
+		case wmCommand:
+			switch int(wParam & 0xFFFF) {
+			case cmdOpenUI:
+				if app.onOpenUI != nil {
+					app.onOpenUI()
+				}
+			case cmdAutoStart:
+				enabled := isAutoStartEnabled()
+				_ = setAutoStart(!enabled, app.exePath)
+			case cmdExit:
+				app.removeTrayIcon()
+				if app.onExit != nil {
+					app.onExit()
+				}
+				procPostQuitMessage.Call(0)
+			}
+			return 0
+		case wmDestroy:
+			app.removeTrayIcon()
+			procPostQuitMessage.Call(0)
+			return 0
+		}
+		ret, _, _ := procDefWindowProcW.Call(hwnd, uintptr(uMsg), wParam, lParam)
+		return ret
+	})
+
+	wc := wndClassExW{
+		cbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
+		lpfnWndProc:   wndProc,
+		hInstance:     hInst,
+		lpszClassName: className,
+	}
+	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
+
+	hwnd, _, _ := procCreateWindowExW.Call(
+		0,
+		uintptr(unsafe.Pointer(className)),
+		uintptr(unsafe.Pointer(className)),
+		0, 0, 0, 0, 0,
+		0, 0, hInst, 0,
+	)
+	app.hwnd = hwnd
+	app.addTrayIcon("StarSync-LAN (双击打开管理界面)")
+
+	var m msg
+	for {
+		ret, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
+		if int32(ret) <= 0 {
+			break
+		}
+		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
+	}
+}
+
+func (a *trayApp) addTrayIcon(tip string) {
+	var nid notifyIconDataW
+	nid.cbSize = uint32(unsafe.Sizeof(nid))
+	nid.hWnd = a.hwnd
+	nid.uID = 1
+	nid.uFlags = nifMessage | nifIcon | nifTip
+	nid.uCallbackMessage = wmTrayCallback
+	nid.hIcon = a.icon
+	u16, _ := syscall.UTF16FromString(tip)
+	copy(nid.szTip[:], u16)
+	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
+}
+
+func (a *trayApp) removeTrayIcon() {
+	var nid notifyIconDataW
+	nid.cbSize = uint32(unsafe.Sizeof(nid))
+	nid.hWnd = a.hwnd
+	nid.uID = 1
+	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
+}
+
+func (a *trayApp) showContextMenu(hwnd uintptr) {
+	hMenu, _, _ := procCreatePopupMenu.Call()
+	if hMenu == 0 {
+		return
+	}
+	defer procDestroyMenu.Call(hMenu)
+
+	openText, _ := syscall.UTF16PtrFromString("打开管理界面 (127.0.0.1:8384)")
+	autoText, _ := syscall.UTF16PtrFromString("开机自启动")
+	exitText, _ := syscall.UTF16PtrFromString("退出 StarSync")
+
+	procAppendMenuW.Call(hMenu, mfString, cmdOpenUI, uintptr(unsafe.Pointer(openText)))
+	autoFlags := uintptr(mfString)
+	if isAutoStartEnabled() {
+		autoFlags |= mfChecked
+	}
+	procAppendMenuW.Call(hMenu, autoFlags, cmdAutoStart, uintptr(unsafe.Pointer(autoText)))
+	procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
+	procAppendMenuW.Call(hMenu, mfString, cmdExit, uintptr(unsafe.Pointer(exitText)))
+
+	var pt point
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	procSetForegroundWindow.Call(hwnd)
+	procTrackPopupMenu.Call(hMenu, tpmRightButton|tpmBottomAlign, uintptr(pt.x), uintptr(pt.y), 0, hwnd, 0)
+	procPostMessageW.Call(hwnd, 0, 0, 0)
+}

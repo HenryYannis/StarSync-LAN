@@ -1,0 +1,9 @@
+# StarSync-LAN 中心节点名单 (Hub Device IDs)
+# 每行填写一个中心主机的 Syncthing Device ID（建议 2~3 台常开机的主力机）。
+# 可选：在 ID 后空格填写静态内网地址，例如：
+# XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX tcp://192.168.1.100:22000
+#
+# 部署步骤：
+# 1. 先在 2~3 台中心主机上双击运行 StarSync.exe，双击托盘打开网页端复制本机 ID。
+# 2. 把这些 ID 粘贴到本文件（去掉前面的 # 井号）。
+# 3. 将整个 StarSync 文件夹打包分发给所有学生电脑，双击即自动组网同步。

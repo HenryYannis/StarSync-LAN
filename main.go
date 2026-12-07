@@ -1,0 +1,56 @@
+//go:build windows
+
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+)
+
+func main() {
+	if _, ok := acquireSingleInstance("Global\\StarSyncLAN_SingleInstance"); !ok {
+		// Already running: open the local Web UI directly for convenience
+		openURL(syncthingAPIURL)
+		return
+	}
+
+	exePath, err := os.Executable()
+	if err != nil {
+		showMessageBox("StarSync-LAN", "无法获取程序路径: "+err.Error())
+		return
+	}
+	exePath, _ = filepath.Abs(exePath)
+	exeDir := filepath.Dir(exePath)
+
+	// Auto-enable startup on launch (updates path if portable folder was moved)
+	if !isAutoStartEnabled() {
+		_ = setAutoStart(true, exePath)
+	}
+
+	dataDir := filepath.Join(exeDir, "data")
+	_ = os.MkdirAll(dataDir, 0755)
+	iconPath := filepath.Join(dataDir, "starsync.ico")
+	_ = ensureIconFile(iconPath)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	runner := newSyncthingRunner(exeDir)
+	if err := runner.start(ctx); err != nil {
+		showMessageBox("StarSync-LAN 启动失败", err.Error())
+		return
+	}
+
+	runTray(
+		iconPath,
+		exePath,
+		func() {
+			openURL(syncthingAPIURL)
+		},
+		func() {
+			cancel()
+			runner.stop()
+		},
+	)
+}

@@ -1,0 +1,12 @@
+# Private local memory & agent files (NEVER push to public repo)
+AGENTS.md
+USER.md
+MEMORY.md
+
+# Runtime data & build artifacts
+data/
+dist/
+*.exe
+*.zip
+*.log
+.DS_Store
