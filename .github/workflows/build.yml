@@ -45,16 +45,17 @@ jobs:
           cp "syncthing-windows-amd64-${SYNCTHING_VER}/syncthing.exe" dist/StarSync/core/syncthing.exe
           cp hubs.txt dist/StarSync/
 
-      - name: Package portable ZIP
-        run: |
-          cd dist
-          zip -r ../StarSync-LAN-windows-amd64.zip StarSync
-
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
           name: StarSync-LAN-windows-amd64
-          path: StarSync-LAN-windows-amd64.zip
+          path: dist/StarSync
+
+      - name: Package portable ZIP for Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          cd dist
+          zip -r ../StarSync-LAN-windows-amd64.zip StarSync
 
       - name: Create Release on Tag
         if: startsWith(github.ref, 'refs/tags/v')
