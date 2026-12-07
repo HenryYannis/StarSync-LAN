@@ -50,6 +50,7 @@ func main() {
 		},
 		func() {
 			cancel()
+			closeWebUIWindow()
 			runner.stop()
 		},
 	)

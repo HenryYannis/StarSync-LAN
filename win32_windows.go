@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -36,6 +37,10 @@ var (
 	procPostMessageW        = user32.NewProc("PostMessageW")
 	procMessageBoxW         = user32.NewProc("MessageBoxW")
 	procGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
+	procEnumWindows         = user32.NewProc("EnumWindows")
+	procGetWindowTextW      = user32.NewProc("GetWindowTextW")
+	procGetClassNameW       = user32.NewProc("GetClassNameW")
+	procIsWindowVisible     = user32.NewProc("IsWindowVisible")
 
 	procShellNotifyIconW = shell32.NewProc("Shell_NotifyIconW")
 	procShellExecuteW    = shell32.NewProc("ShellExecuteW")
@@ -51,6 +56,7 @@ const (
 	errorAlreadyExists = 183
 
 	wmDestroy       = 0x0002
+	wmClose         = 0x0010
 	wmCommand       = 0x0111
 	wmUser          = 0x0400
 	wmTrayCallback  = wmUser + 1
@@ -193,6 +199,33 @@ func centeredWindowRect() (w, h, x, y int) {
 	x = (screenW - w) / 2
 	y = (screenH - h) / 2
 	return w, h, x, y
+}
+
+func closeWebUIWindow() {
+	cb := syscall.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
+		visible, _, _ := procIsWindowVisible.Call(hwnd)
+		if visible == 0 {
+			return 1
+		}
+
+		var classBuf [64]uint16
+		nClass, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&classBuf[0])), uintptr(len(classBuf)))
+		if nClass == 0 || syscall.UTF16ToString(classBuf[:nClass]) != "Chrome_WidgetWin_1" {
+			return 1
+		}
+
+		var titleBuf [256]uint16
+		nTitle, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&titleBuf[0])), uintptr(len(titleBuf)))
+		if nTitle == 0 {
+			return 1
+		}
+		title := syscall.UTF16ToString(titleBuf[:nTitle])
+		if strings.HasSuffix(title, "| Syncthing") || title == "Syncthing" {
+			procPostMessageW.Call(hwnd, wmClose, 0, 0)
+		}
+		return 1
+	})
+	procEnumWindows.Call(cb, 0)
 }
 
 func findAppModeBrowser() string {
