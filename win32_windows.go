@@ -207,15 +207,15 @@ func centeredWindowRect() (w, h, x, y int) {
 	screenW := int(sw)
 	screenH := int(sh)
 	if screenW <= 0 || screenH <= 0 {
-		return 1024, 576, 200, 120
+		return 1536, 864, 120, 60
 	}
 
-	w = screenW * 62 / 100
-	if w < 880 {
-		w = 880
+	w = screenW * 90 / 100
+	if w < 1024 {
+		w = 1024
 	}
-	if w > 1152 {
-		w = 1152
+	if w > 1728 {
+		w = 1728
 	}
 	if w > screenW-40 {
 		w = screenW - 40
@@ -223,6 +223,7 @@ func centeredWindowRect() (w, h, x, y int) {
 	h = w * 9 / 16
 	if h > screenH-80 {
 		h = screenH - 80
+		w = h * 16 / 9
 	}
 	x = (screenW - w) / 2
 	y = (screenH - h) / 2
