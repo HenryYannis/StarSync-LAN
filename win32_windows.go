@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -18,6 +19,7 @@ var (
 	user32   = syscall.NewLazyDLL("user32.dll")
 	shell32  = syscall.NewLazyDLL("shell32.dll")
 	advapi32 = syscall.NewLazyDLL("advapi32.dll")
+	ole32    = syscall.NewLazyDLL("ole32.dll")
 
 	procCreateMutexW        = kernel32.NewProc("CreateMutexW")
 	procGetModuleHandleW    = kernel32.NewProc("GetModuleHandleW")
@@ -45,8 +47,13 @@ var (
 	procSetWindowPos        = user32.NewProc("SetWindowPos")
 	procShowWindow          = user32.NewProc("ShowWindow")
 
-	procShellNotifyIconW = shell32.NewProc("Shell_NotifyIconW")
-	procShellExecuteW    = shell32.NewProc("ShellExecuteW")
+	procShellNotifyIconW    = shell32.NewProc("Shell_NotifyIconW")
+	procShellExecuteW       = shell32.NewProc("ShellExecuteW")
+	procSHBrowseForFolderW  = shell32.NewProc("SHBrowseForFolderW")
+	procSHGetPathFromIDListW = shell32.NewProc("SHGetPathFromIDListW")
+
+	procCoInitializeEx = ole32.NewProc("CoInitializeEx")
+	procCoTaskMemFree  = ole32.NewProc("CoTaskMemFree")
 
 	procRegOpenKeyExW    = advapi32.NewProc("RegOpenKeyExW")
 	procRegSetValueExW   = advapi32.NewProc("RegSetValueExW")
@@ -156,6 +163,49 @@ func showMessageBox(title, text string) {
 	t, _ := syscall.UTF16PtrFromString(title)
 	m, _ := syscall.UTF16PtrFromString(text)
 	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(m)), uintptr(unsafe.Pointer(t)), 0x10)
+}
+
+type browseInfoW struct {
+	hwndOwner      uintptr
+	pidlRoot       uintptr
+	pszDisplayName *uint16
+	lpszTitle      *uint16
+	ulFlags        uint32
+	lpfn           uintptr
+	lParam         uintptr
+	iImage         int32
+}
+
+func pickFolder(title string) (string, bool) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	const coinitApartmentThreaded = 0x2
+	const bifReturnOnlyFSDirs = 0x00000001
+	const bifNewDialogStyle = 0x00000040
+
+	procCoInitializeEx.Call(0, coinitApartmentThreaded)
+
+	titlePtr, _ := syscall.UTF16PtrFromString(title)
+	var displayBuf [260]uint16
+	bi := browseInfoW{
+		pszDisplayName: &displayBuf[0],
+		lpszTitle:      titlePtr,
+		ulFlags:        bifReturnOnlyFSDirs | bifNewDialogStyle,
+	}
+
+	pidl, _, _ := procSHBrowseForFolderW.Call(uintptr(unsafe.Pointer(&bi)))
+	if pidl == 0 {
+		return "", false
+	}
+	defer procCoTaskMemFree.Call(pidl)
+
+	var pathBuf [260]uint16
+	ok, _, _ := procSHGetPathFromIDListW.Call(pidl, uintptr(unsafe.Pointer(&pathBuf[0])))
+	if ok == 0 {
+		return "", false
+	}
+	return syscall.UTF16ToString(pathBuf[:]), true
 }
 
 func openURL(url string) {

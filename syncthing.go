@@ -37,11 +37,12 @@ type xmlConfig struct {
 }
 
 type syncthingRunner struct {
-	exeDir     string
-	dataDir    string
-	coreExe    string
-	hubsFile   string
-	defaultDir string
+	exeDir       string
+	dataDir      string
+	coreExe      string
+	hubsFile     string
+	chosenDir    string
+	hasChosenDir bool
 
 	mu     sync.Mutex
 	cmd    *exec.Cmd
@@ -58,12 +59,11 @@ func newSyncthingRunner(exeDir string) *syncthingRunner {
 		coreExe = filepath.Join(exeDir, "syncthing.exe")
 	}
 	return &syncthingRunner{
-		exeDir:     exeDir,
-		dataDir:    filepath.Join(exeDir, "data"),
-		coreExe:    coreExe,
-		hubsFile:   filepath.Join(exeDir, "hubs.txt"),
-		defaultDir: filepath.Join(exeDir, "StarSyncFiles"),
-		client:     &http.Client{Timeout: 5 * time.Second},
+		exeDir:   exeDir,
+		dataDir:  filepath.Join(exeDir, "data"),
+		coreExe:  coreExe,
+		hubsFile: filepath.Join(exeDir, "hubs.txt"),
+		client:   &http.Client{Timeout: 5 * time.Second},
 	}
 }
 
@@ -91,6 +91,10 @@ func (s *syncthingRunner) start(ctx context.Context) error {
 
 	configPath := filepath.Join(s.dataDir, "config.xml")
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
+		if dir, ok := pickFolder("请选择 StarSync 同步文件夹（用于存放和同步共享文件）"); ok && dir != "" {
+			s.chosenDir = filepath.Clean(dir)
+			s.hasChosenDir = true
+		}
 		genCmd := exec.Command(s.coreExe, "generate", "--home="+s.dataDir)
 		genCmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
 		if out, err := genCmd.CombinedOutput(); err != nil {
@@ -272,25 +276,29 @@ func (s *syncthingRunner) applyStarSyncConfig(myID string, hubs []hubEntry, isHu
 	}
 
 	if len(folders) == 0 || (!hasStarSyncFolder && onlySyncthingDefault) {
-		_ = os.MkdirAll(s.defaultDir, 0755)
-		folderDevs := []map[string]any{{"deviceID": myID}}
-		for _, hid := range peerHubIDs {
-			folderDevs = append(folderDevs, map[string]any{"deviceID": hid})
-		}
-		folder := map[string]any{
-			"id":      defaultFolderID,
-			"label":   "StarSync 共享文件夹",
-			"path":    s.defaultDir,
-			"type":    "sendreceive",
-			"devices": folderDevs,
-		}
-		if isHub {
-			folder["versioning"] = map[string]any{
-				"type":   "trashcan",
-				"params": map[string]any{"cleanoutDays": "14"},
+		if s.hasChosenDir && s.chosenDir != "" {
+			_ = os.MkdirAll(s.chosenDir, 0755)
+			folderDevs := []map[string]any{{"deviceID": myID}}
+			for _, hid := range peerHubIDs {
+				folderDevs = append(folderDevs, map[string]any{"deviceID": hid})
 			}
+			folder := map[string]any{
+				"id":      defaultFolderID,
+				"label":   "StarSync 共享文件夹",
+				"path":    s.chosenDir,
+				"type":    "sendreceive",
+				"devices": folderDevs,
+			}
+			if isHub {
+				folder["versioning"] = map[string]any{
+					"type":   "trashcan",
+					"params": map[string]any{"cleanoutDays": "14"},
+				}
+			}
+			folders = []any{folder}
+		} else {
+			folders = []any{}
 		}
-		folders = []any{folder}
 	} else {
 		for _, f := range folders {
 			fm, ok := f.(map[string]any)
