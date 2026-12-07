@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -34,6 +35,7 @@ var (
 	procLoadImageW          = user32.NewProc("LoadImageW")
 	procPostMessageW        = user32.NewProc("PostMessageW")
 	procMessageBoxW         = user32.NewProc("MessageBoxW")
+	procGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
 
 	procShellNotifyIconW = shell32.NewProc("Shell_NotifyIconW")
 	procShellExecuteW    = shell32.NewProc("ShellExecuteW")
@@ -149,7 +151,13 @@ func showMessageBox(title, text string) {
 
 func openURL(url string) {
 	if browser := findAppModeBrowser(); browser != "" {
-		cmd := exec.Command(browser, "--app="+url)
+		w, h, x, y := centeredWindowRect()
+		cmd := exec.Command(
+			browser,
+			"--app="+url,
+			fmt.Sprintf("--window-size=%d,%d", w, h),
+			fmt.Sprintf("--window-position=%d,%d", x, y),
+		)
 		if err := cmd.Start(); err == nil {
 			return
 		}
@@ -157,6 +165,34 @@ func openURL(url string) {
 	verb, _ := syscall.UTF16PtrFromString("open")
 	target, _ := syscall.UTF16PtrFromString(url)
 	procShellExecuteW.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(target)), 0, 0, swShowNormal)
+}
+
+func centeredWindowRect() (w, h, x, y int) {
+	sw, _, _ := procGetSystemMetrics.Call(0) // SM_CXSCREEN
+	sh, _, _ := procGetSystemMetrics.Call(1) // SM_CYSCREEN
+	screenW := int(sw)
+	screenH := int(sh)
+	if screenW <= 0 || screenH <= 0 {
+		return 1024, 576, 200, 120
+	}
+
+	w = screenW * 62 / 100
+	if w < 880 {
+		w = 880
+	}
+	if w > 1152 {
+		w = 1152
+	}
+	if w > screenW-40 {
+		w = screenW - 40
+	}
+	h = w * 9 / 16
+	if h > screenH-80 {
+		h = screenH - 80
+	}
+	x = (screenW - w) / 2
+	y = (screenH - h) / 2
+	return w, h, x, y
 }
 
 func findAppModeBrowser() string {
