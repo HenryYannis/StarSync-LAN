@@ -1,17 +1,14 @@
-<div align="center">
-
 # StarSync-LAN
 
-**A lightweight, zero-config, Multi-Hub Star Topology LAN file sync wrapper built on Syncthing — engineered to eliminate P2P broadcast storms on Wi-Fi networks.**
+[简体中文](README.md) | [繁體中文](README.zh-Hant.md) | **English**
 
-[简体中文](README.md) | [繁體中文](README.zh-Hant.md) | English
+A lightweight, zero-config, Multi-Hub Star Topology LAN file sync wrapper built on Syncthing — engineered to eliminate P2P broadcast storms on Wi-Fi networks.
 
 [![Build Portable ZIP](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml/badge.svg)](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml)
 ![Go Version](https://img.shields.io/badge/Go-1.20-00ADD8?logo=go&logoColor=white)
 ![Syncthing Core](https://img.shields.io/badge/Syncthing-v1.27.0-0891B2)
 ![Platform](https://img.shields.io/badge/Windows-7%20%7C%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)
-
-</div>
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 ---
 

@@ -1,17 +1,14 @@
-<div align="center">
-
 # StarSync-LAN
 
-**基於 Syncthing 的輕量級區域網路多中心星型（Multi-Hub Star）檔案同步工具 —— 專為告別 Wi-Fi 廣播風暴而設計。**
+[简体中文](README.md) | **繁體中文** | [English](README.en.md)
 
-[简体中文](README.md) | 繁體中文 | [English](README.en.md)
+基於 Syncthing 的輕量級區域網路多中心星型（Multi-Hub Star）檔案同步工具 —— 專為告別 Wi-Fi 廣播風暴而設計。
 
 [![Build Portable ZIP](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml/badge.svg)](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml)
 ![Go Version](https://img.shields.io/badge/Go-1.20-00ADD8?logo=go&logoColor=white)
 ![Syncthing Core](https://img.shields.io/badge/Syncthing-v1.27.0-0891B2)
 ![Platform](https://img.shields.io/badge/Windows-7%20%7C%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)
-
-</div>
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 ---
 
