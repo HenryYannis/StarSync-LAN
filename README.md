@@ -1,22 +1,93 @@
+<div align="center">
+
 # StarSync-LAN
 
-基于 **Syncthing** 的轻量级局域网**多中心星型（Multi-Hub Star Topology）**文件同步工具，专为 30~40+ 台 Windows 设备在同一个局域网/Wi-Fi 环境下同步而设计，彻底告别传统 P2P 全网状（Full Mesh）带来的局域网广播风暴与路由器卡顿。
+**A lightweight, zero-config, Multi-Hub Star Topology LAN file sync wrapper built on Syncthing — engineered to eliminate P2P broadcast storms on Wi-Fi networks.**
 
-## 核心特性
+English | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md)
 
-- **多中心星型拓扑**：在 `hubs.txt` 中指定 2~3 台常开机的主力机作为中心节点（Hub），其余设备仅连接中心节点，连接数呈线性增长而非平方爆炸；即使其中 1 台中心机离线，其余中心机仍可继续完成全网同步。
-- **零配置“无双向点击”**：学生机首次启动自动连接中心节点并共享目录；中心节点后台自动放行局域网新设备，无需像原版 Syncthing 那样逐台手动“同意配对”。
-- **防风暴默认调优**：自动关闭全局发现（Global Discovery）、公网中继（Relaying）、UPnP 与匿名统计上报，限制并发扫描数，保护消费级路由器与 Wi-Fi 空口。
-- **绿色便携、极低占用**：纯 Go 编写的原生 Win32 托盘外壳（无 Electron/Python 运行库），所有配置与索引存放在 `./data` 目录，不污染系统盘。
-- **全 Windows 兼容**：使用 **Go 1.20** + **Syncthing v1.27.0**（已禁用自动升级），同一份压缩包兼容 **Windows 7 / Windows 10 / Windows 11**。
+[![Build Portable ZIP](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml/badge.svg)](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml)
+![Go Version](https://img.shields.io/badge/Go-1.20-00ADD8?logo=go&logoColor=white)
+![Syncthing Core](https://img.shields.io/badge/Syncthing-v1.27.0-0891B2)
+![Platform](https://img.shields.io/badge/Windows-7%20%7C%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)
 
-## 使用与部署步骤（3 步）
+</div>
 
-1. **选定 2~3 台中心主机**：从 GitHub Actions / Releases 下载 `StarSync-LAN-windows-amd64.zip` 并解压到这几台主力机，双击 `StarSync.exe`。
-2. **填写 `hubs.txt`**：双击右下角托盘图标打开管理界面（`http://127.0.0.1:8384`），复制这 2~3 台主机的设备 ID，填入 `hubs.txt`（每行一个 ID）并保存。
-3. **批量分发**：将包含 `hubs.txt` 的整个 `StarSync` 文件夹拷贝到所有电脑上，双击 `StarSync.exe` 即可自动加入同步网络并开启开机自启动。
+---
 
-## 托盘操作
+## Why StarSync-LAN?
 
-- **双击托盘图标**：在默认浏览器打开 `http://127.0.0.1:8384` 进行调试、更改同步目录或查看各设备同步进度。
-- **右键菜单**：打开管理界面 / 切换开机自启动 / 退出（退出时会同步干净关闭后台 `syncthing.exe`）。
+Traditional P2P sync tools (such as Resilio Sync, VerySync, or default full-mesh Syncthing) connect every device to every other device (**Full Mesh**). With $N$ devices on a shared Wi-Fi network, peer connections scale quadratically as $\frac{N(N-1)}{2}$:
+
+- **35 PCs in Full Mesh** = **595** peer-to-peer connections, constant LAN discovery broadcasts, double Wi-Fi airtime consumption (`PC-A -> Router -> PC-B`), and consumer router NAT/CPU saturation.
+- **35 PCs in StarSync-LAN (3-Hub Star)** = **~100** connections, zero peer-to-peer chatter among leaf nodes, and high availability even if one hub is powered off.
+
+```text
+  Traditional Full Mesh (595 links)        StarSync-LAN Multi-Hub Star (~100 links)
+        PC1 ─── PC2 ─── PC3                        Hub-1 ═══════ Hub-2
+         │  ╲  ╱ │  ╲  ╱ │                        ╱  │  ╲       ╱  │  ╲
+        PC4 ─── PC5 ─── PC6                     PC1 PC2 PC3   PC4 PC5 PC6
+   (Broadcast storm on Wi-Fi/Router)         (Leaf PCs only talk to Hubs)
+```
+
+---
+
+## Key Features
+
+- **Multi-Hub Star Topology**: List `2–3` reliable host PCs in `hubs.txt`. Leaf PCs only connect to hubs; hubs automatically mesh with each other and sync everything across the LAN.
+- **Zero-Click Auto-Pairing**: Eliminates Syncthing's tedious two-way manual approval. Leaf PCs auto-add hubs on startup, and hub PCs automatically accept LAN leaf devices and shared folders via the local REST API.
+- **Single Unified Portable Package**: One identical `.zip` for all machines — no separate server/client installers. All state, certs, and DB live in `./data`.
+- **Anti-Storm LAN Tuning**: Automatically disables Global Discovery, Relaying, NAT/UPnP, anonymous telemetry, and auto-upgrades, while capping folder concurrency to protect consumer routers.
+- **Ultra-Lightweight Native Win32 Tray**: Pure Go wrapper (no Electron, no Python runtime), instant startup, minimal RAM footprint, automatic `HKCU\...\Run` startup registration, and clean shutdown of child `syncthing.exe`.
+- **Broad Windows Compatibility**: Built with **Go 1.20** + **Syncthing v1.27.0** (auto-upgrade disabled), running smoothly on **Windows 7**, **Windows 10**, and **Windows 11**.
+
+---
+
+## Quick Start (3 Steps)
+
+1. **Download**: Grab `StarSync-LAN-windows-amd64.zip` from [GitHub Actions Artifacts](https://github.com/HenryYannis/StarSync-LAN/actions) (or [Releases](https://github.com/HenryYannis/StarSync-LAN/releases)) and extract it on `2–3` always-on/primary PCs (your Hubs).
+2. **Configure `hubs.txt`**:
+   - Double-click `StarSync.exe` on each Hub PC, then double-click the system tray icon to open `http://127.0.0.1:8384`.
+   - Copy each Hub's **Device ID** and paste them into `hubs.txt` (one ID per line).
+   - *(Optional)* Append a static LAN address after the ID for faster direct connection:
+     ```text
+     XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX tcp://192.168.1.100:22000
+     ```
+3. **Deploy to All PCs**: Copy the entire `StarSync` folder (including the updated `hubs.txt`) to all remaining Windows PCs and double-click `StarSync.exe`. Every machine will auto-configure, auto-pair, and register auto-start.
+
+---
+
+## Tray Controls & Portable Layout
+
+- **Double-click tray icon**: Opens `http://127.0.0.1:8384` in your default browser to inspect connected devices, sync progress, or change the synced folder path.
+- **Right-click tray menu**:
+  - `打开管理界面 (127.0.0.1:8384)` — Open Web UI
+  - `开机自启动` — Toggle auto-start on Windows boot
+  - `退出 StarSync` — Cleanly shut down both the tray app and `syncthing.exe`
+
+```text
+StarSync/
+├── StarSync.exe       # Pure Go 1.20 Win32 tray launcher
+├── syncthing.exe      # Bundled Syncthing v1.27.0 core
+├── hubs.txt           # List of Hub Device IDs (2–3 recommended)
+├── StarSyncFiles/     # Default bidirectional shared folder (customizable in Web UI)
+└── data/              # Auto-generated portable config, certs, and index DB
+```
+
+---
+
+## Build from Source
+
+No local Go toolchain is required if you use GitHub Actions (`.github/workflows/build.yml`). To cross-compile manually with **Go 1.20**:
+
+```bash
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui -s -w" -o StarSync.exe .
+```
+
+Place `syncthing.exe` (v1.27.0 for Windows 7 compatibility) alongside `StarSync.exe`.
+
+---
+
+## Credits
+
+Built on top of the open-source [Syncthing](https://syncthing.net/) project (MPL-2.0).

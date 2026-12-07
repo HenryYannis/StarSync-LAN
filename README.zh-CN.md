@@ -1,0 +1,93 @@
+<div align="center">
+
+# StarSync-LAN
+
+**基于 Syncthing 的轻量级局域网多中心星型（Multi-Hub Star）文件同步工具 —— 专为告别 Wi-Fi 广播风暴而设计。**
+
+[English](README.md) | 简体中文 | [繁體中文](README.zh-TW.md)
+
+[![Build Portable ZIP](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml/badge.svg)](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml)
+![Go Version](https://img.shields.io/badge/Go-1.20-00ADD8?logo=go&logoColor=white)
+![Syncthing Core](https://img.shields.io/badge/Syncthing-v1.27.0-0891B2)
+![Platform](https://img.shields.io/badge/Windows-7%20%7C%2010%20%7C%2011-0078D6?logo=windows&logoColor=white)
+
+</div>
+
+---
+
+## 为什么做 StarSync-LAN？
+
+传统的 P2P 同步工具（如 Resilio Sync、微力同步或默认全网状配置的 Syncthing）会让局域网内的所有设备两两互连（**Full Mesh**）。当同一个 Wi-Fi 下有 $N$ 台设备时，连接数会按 $\frac{N(N-1)}{2}$ 爆炸式增长：
+
+- **35 台电脑全网互连** = **595 对** P2P 连接、持续的局域网广播发现、双倍无线空口消耗（`电脑A -> 路由器 -> 电脑B`），直接拖垮家用/运营商路由器的转发性能与 Wi-Fi 体验。
+- **35 台电脑使用 StarSync-LAN（3 中心星型）** = 约 **100 对**连接，终端设备之间零互连风暴，且任意一台中心机离线时其余中心机仍可继续完成全网同步。
+
+```text
+  传统全网状互连 (595 对连接)               StarSync-LAN 多中心星型 (~100 对连接)
+        PC1 ─── PC2 ─── PC3                        Hub-1 ═══════ Hub-2
+         │  ╲  ╱ │  ╲  ╱ │                        ╱  │  ╲       ╱  │  ╲
+        PC4 ─── PC5 ─── PC6                     PC1 PC2 PC3   PC4 PC5 PC6
+    (Wi-Fi 空口打满、广播风暴)                   (终端只连中心节点，零风暴)
+```
+
+---
+
+## 核心特性
+
+- **多中心星型拓扑**：在 `hubs.txt` 中指定 `2~3` 台常开机的主力机作为中心节点（Hub）。终端机只连中心节点，中心节点之间自动互连并同步全网文件。
+- **零配置“无双向点击”配对**：彻底消除原版 Syncthing 繁琐的双向手动确认。终端机首次启动自动绑定中心节点，中心节点后台通过本地 REST API 自动放行局域网新设备与共享目录。
+- **全网统一绿色压缩包**：所有电脑使用完全相同的一份 `.zip`（不区分服务端/客户端安装包），所有配置、证书与索引数据库均保存在 `./data` 目录，解压即用。
+- **局域网防风暴调优**：自动关闭全局发现（Global Discovery）、公网中继（Relaying）、UPnP、匿名统计上报与自动升级，并限制并发扫盘数以保护普通路由器。
+- **极简原生 Win32 托盘**：纯 Go 编写（无 Electron/Python 运行库），老旧电脑秒开、极低内存占用，自动注册当前用户开机自启（`HKCU\...\Run`），退出时干净关闭子进程 `syncthing.exe`。
+- **全 Windows 兼容**：基于 **Go 1.20** + **Syncthing v1.27.0**（已禁用自动升级），同一份包兼容 **Windows 7 / Windows 10 / Windows 11**。
+
+---
+
+## 快速开始（3 步部署）
+
+1. **下载压缩包**：从 [GitHub Actions Artifacts](https://github.com/HenryYannis/StarSync-LAN/actions)（或 [Releases](https://github.com/HenryYannis/StarSync-LAN/releases)）下载 `StarSync-LAN-windows-amd64.zip`，解压到 `2~3` 台常开机的主力机（中心节点）上。
+2. **填写 `hubs.txt`**：
+   - 在这几台中心节点上双击运行 `StarSync.exe`，再双击右下角托盘图标打开 `http://127.0.0.1:8384`。
+   - 复制每台中心节点的**设备 ID（Device ID）**，填入 `hubs.txt`（每行一个 ID）。
+   - *（可选）* 在 ID 后空格附上固定内网地址，直连更快：
+     ```text
+     XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX tcp://192.168.1.100:22000
+     ```
+3. **批量分发**：将包含已填好 `hubs.txt` 的整个 `StarSync` 文件夹拷贝到其余所有电脑，每台双击运行一次 `StarSync.exe` 即可自动组网、自动配对并开启开机自启动。
+
+---
+
+## 托盘操作与目录结构
+
+- **双击托盘图标**：在默认浏览器打开 `http://127.0.0.1:8384`，可查看已连接设备、同步进度或修改同步文件夹路径。
+- **右键菜单**：
+  - `打开管理界面 (127.0.0.1:8384)`
+  - `开机自启动`（支持一键勾选/取消）
+  - `退出 StarSync`（同步安全停止后台 `syncthing.exe`）
+
+```text
+StarSync/
+├── StarSync.exe       # 纯 Go 1.20 原生 Win32 托盘启动器
+├── syncthing.exe      # 内置 Syncthing v1.27.0 内核
+├── hubs.txt           # 中心节点 Device ID 名单（建议 2~3 台）
+├── StarSyncFiles/     # 默认双向同步目录（可在网页端随时更改）
+└── data/              # 首次运行自动生成的便携配置、证书与索引库
+```
+
+---
+
+## 从源码编译
+
+使用内置的 GitHub Actions（`.github/workflows/build.yml`）即可在云端自动编译打包，无需本地环境。如需手动交叉编译，请使用 **Go 1.20**：
+
+```bash
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui -s -w" -o StarSync.exe .
+```
+
+将编译出的 `StarSync.exe` 与 `syncthing.exe`（v1.27.0 以兼容 Win 7）放在同一目录即可运行。
+
+---
+
+## 致谢
+
+本项目核心同步引擎基于开源项目 [Syncthing](https://syncthing.net/)（MPL-2.0 协议）。
