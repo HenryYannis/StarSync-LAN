@@ -19,7 +19,7 @@ import (
 	"unsafe"
 )
 
-var appVersion = "v1.0.0"
+var appVersion = "v1.0.2"
 
 var (
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
