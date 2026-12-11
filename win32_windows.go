@@ -75,6 +75,7 @@ var (
 	procCreateJobObjectW         = kernel32.NewProc("CreateJobObjectW")
 	procSetInformationJobObject   = kernel32.NewProc("SetInformationJobObject")
 	procAssignProcessToJobObject = kernel32.NewProc("AssignProcessToJobObject")
+	procOpenProcess              = kernel32.NewProc("OpenProcess")
 	procCloseHandle              = kernel32.NewProc("CloseHandle")
 )
 
@@ -525,13 +526,25 @@ func newKillOnCloseJob() uintptr {
 	return hJob
 }
 
+// Access rights required by AssignProcessToJobObject.
+const (
+	processSetQuota  = 0x0100
+	processTerminate = 0x0001
+)
+
 // assignProcessToJob adds a child process to the job (best effort: on old
 // Windows versions it may fail if the process is already in another job).
 func assignProcessToJob(hJob uintptr, cmd *exec.Cmd) {
 	if hJob == 0 || cmd == nil || cmd.Process == nil {
 		return
 	}
-	procAssignProcessToJobObject.Call(hJob, uintptr(cmd.Process.Handle))
+	// os.Process.Handle is unexported, so open our own handle from the PID
+	hProcess, _, _ := procOpenProcess.Call(processSetQuota|processTerminate, 0, uintptr(cmd.Process.Pid))
+	if hProcess == 0 {
+		return
+	}
+	defer procCloseHandle.Call(hProcess)
+	procAssignProcessToJobObject.Call(hJob, hProcess)
 }
 
 func closeJobHandle(hJob uintptr) {
