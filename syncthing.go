@@ -44,10 +44,14 @@ type syncthingRunner struct {
 	chosenDir    string
 	hasChosenDir bool
 
-	mu     sync.Mutex
-	cmd    *exec.Cmd
-	apiKey string
-	client *http.Client
+	mu              sync.Mutex
+	cmd             *exec.Cmd
+	cmdDone         chan struct{}
+	cmdErr          error
+	jobHandle       uintptr
+	apiKey          string
+	client          *http.Client
+	unsharedDevices map[string]bool
 }
 
 func newSyncthingRunner(exeDir string) *syncthingRunner {
@@ -59,11 +63,12 @@ func newSyncthingRunner(exeDir string) *syncthingRunner {
 		coreExe = filepath.Join(exeDir, "syncthing.exe")
 	}
 	return &syncthingRunner{
-		exeDir:   exeDir,
-		dataDir:  filepath.Join(exeDir, "data"),
-		coreExe:  coreExe,
-		hubsFile: filepath.Join(exeDir, "hubs.txt"),
-		client:   &http.Client{Timeout: 5 * time.Second},
+		exeDir:          exeDir,
+		dataDir:         filepath.Join(exeDir, "data"),
+		coreExe:         coreExe,
+		hubsFile:        filepath.Join(exeDir, "hubs.txt"),
+		client:          &http.Client{Timeout: 5 * time.Second},
+		unsharedDevices: make(map[string]bool),
 	}
 }
 
@@ -91,10 +96,12 @@ func (s *syncthingRunner) start(ctx context.Context, openUIOnReady bool) error {
 
 	configPath := filepath.Join(s.dataDir, "config.xml")
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
-		if dir, ok := pickFolder("请选择 StarSync 同步文件夹（用于存放和同步共享文件）"); ok && dir != "" {
-			s.chosenDir = filepath.Clean(dir)
-			s.hasChosenDir = true
+		dir, ok := pickFolder("请选择 StarSync 同步文件夹（用于存放和同步共享文件）")
+		if !ok || strings.TrimSpace(dir) == "" {
+			return fmt.Errorf("未选择同步文件夹，已取消初始化")
 		}
+		s.chosenDir = filepath.Clean(dir)
+		s.hasChosenDir = true
 		genCmd := exec.Command(s.coreExe, "generate", "--home="+s.dataDir)
 		genCmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow}
 		if out, err := genCmd.CombinedOutput(); err != nil {
@@ -114,16 +121,38 @@ func (s *syncthingRunner) start(ctx context.Context, openUIOnReady bool) error {
 		return fmt.Errorf("启动 syncthing.exe 失败: %w", err)
 	}
 
+	cmdDone := make(chan struct{})
 	s.mu.Lock()
 	s.cmd = cmd
+	s.cmdDone = cmdDone
+	s.cmdErr = nil
 	s.mu.Unlock()
 
+	// Bind syncthing.exe to a kill-on-close Job Object so it can never become
+	// an orphan (e.g. if StarSync is force-killed from Task Manager)
+	s.jobHandle = newKillOnCloseJob()
+	assignProcessToJob(s.jobHandle, cmd)
+
 	go func() {
-		myID, err := s.waitUntilReady(ctx)
+		waitErr := cmd.Wait()
+		s.mu.Lock()
+		s.cmdErr = waitErr
+		s.mu.Unlock()
+		close(cmdDone)
+	}()
+
+	go func() {
+		myID, err := s.waitUntilReady(ctx, cmdDone)
 		if err != nil {
+			if ctx.Err() == nil {
+				go showMessageBox("StarSync-LAN 启动异常", err.Error())
+			}
 			return
 		}
-		hubs := readHubEntries(s.hubsFile)
+		hubs, invalidHubs := readHubEntries(s.hubsFile)
+		if len(invalidHubs) > 0 {
+			go showMessageBox("hubs.txt 格式警告", "以下中心节点 ID 格式无效，已自动跳过：\n"+strings.Join(invalidHubs, "\n"))
+		}
 		isHub := false
 		for _, h := range hubs {
 			if strings.EqualFold(h.ID, myID) {
@@ -131,9 +160,16 @@ func (s *syncthingRunner) start(ctx context.Context, openUIOnReady bool) error {
 				break
 			}
 		}
-		_ = s.applyStarSyncConfig(myID, hubs, isHub)
+		if err := s.applyStarSyncConfig(myID, hubs, isHub); err != nil && ctx.Err() == nil {
+			go showMessageBox("StarSync-LAN 配置失败", "应用星型拓扑配置失败: "+err.Error())
+		}
+		if isHub {
+			// Recover devices that were accepted but never got folders shared
+			// (e.g. the process exited between the two API calls before restart)
+			s.seedUnsharedDevices(myID)
+		}
 		if openUIOnReady {
-			openURL(syncthingAPIURL)
+			openURL(syncthingAPIURL, false)
 		}
 		if isHub {
 			s.hubAutoAcceptLoop(ctx)
@@ -150,25 +186,30 @@ func (s *syncthingRunner) stop() {
 
 	s.mu.Lock()
 	cmd := s.cmd
+	done := s.cmdDone
 	s.mu.Unlock()
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
-
-	done := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(done)
-	}()
+	if done == nil {
+		_ = cmd.Process.Kill()
+		return
+	}
 
 	select {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		_ = cmd.Process.Kill()
+		<-done
 	}
+
+	// The child is confirmed dead at this point, so closing the job handle
+	// (which would kill any processes still in the job) is safe.
+	closeJobHandle(s.jobHandle)
+	s.jobHandle = 0
 }
 
-func (s *syncthingRunner) waitUntilReady(ctx context.Context) (string, error) {
+func (s *syncthingRunner) waitUntilReady(ctx context.Context, cmdDone <-chan struct{}) (string, error) {
 	ticker := time.NewTicker(400 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -176,6 +217,14 @@ func (s *syncthingRunner) waitUntilReady(ctx context.Context) (string, error) {
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
+		case <-cmdDone:
+			s.mu.Lock()
+			err := s.cmdErr
+			s.mu.Unlock()
+			if err != nil {
+				return "", fmt.Errorf("syncthing.exe 异常退出（可能是端口 8384 被占用或已有实例在运行）: %w", err)
+			}
+			return "", fmt.Errorf("syncthing.exe 已提前退出")
 		case <-ticker.C:
 			body, err := s.doAPI("GET", "/rest/system/status", nil)
 			if err != nil {
@@ -349,45 +398,88 @@ func (s *syncthingRunner) hubAutoAcceptLoop(ctx context.Context) {
 	}
 }
 
-func (s *syncthingRunner) acceptPendingDevices() {
-	body, err := s.doAPI("GET", "/rest/cluster/pending/devices", nil)
+// seedUnsharedDevices scans the current config on hub startup and marks any
+// configured device that is missing from at least one folder's device list,
+// so the next hubAutoAcceptLoop tick re-shares folders with it.
+func (s *syncthingRunner) seedUnsharedDevices(myID string) {
+	dBody, err := s.doAPI("GET", "/rest/config/devices", nil)
 	if err != nil {
 		return
 	}
-	var pending map[string]struct {
-		Name    string `json:"name"`
-		Address string `json:"address"`
-	}
-	if json.Unmarshal(body, &pending) != nil || len(pending) == 0 {
+	var devices []map[string]any
+	if json.Unmarshal(dBody, &devices) != nil {
 		return
 	}
 
-	var addedIDs []string
-	for devID, info := range pending {
-		name := strings.TrimSpace(info.Name)
-		if name == "" {
-			if len(devID) >= 7 {
-				name = "PC-" + devID[:7]
-			} else {
-				name = devID
+	fBody, err := s.doAPI("GET", "/rest/config/folders", nil)
+	if err != nil {
+		return
+	}
+	var folders []map[string]any
+	if json.Unmarshal(fBody, &folders) != nil || len(folders) == 0 {
+		return
+	}
+
+	for _, d := range devices {
+		id, _ := d["deviceID"].(string)
+		if id == "" || strings.EqualFold(id, myID) {
+			continue
+		}
+		upID := strings.ToUpper(id)
+		for _, fm := range folders {
+			fDevs, _ := fm["devices"].([]any)
+			present := false
+			for _, fd := range fDevs {
+				if fdm, ok := fd.(map[string]any); ok {
+					if fid, _ := fdm["deviceID"].(string); strings.EqualFold(fid, upID) {
+						present = true
+						break
+					}
+				}
+			}
+			if !present {
+				s.unsharedDevices[upID] = true
+				break
 			}
 		}
-		payload, _ := json.Marshal(map[string]any{
-			"deviceID":          devID,
-			"name":              name,
-			"addresses":         []string{"dynamic"},
-			"autoAcceptFolders": true,
-		})
-		if _, err := s.doAPI("POST", "/rest/config/devices", payload); err == nil {
-			addedIDs = append(addedIDs, devID)
+	}
+}
+
+func (s *syncthingRunner) acceptPendingDevices() {
+	body, err := s.doAPI("GET", "/rest/cluster/pending/devices", nil)
+	if err == nil {
+		var pending map[string]struct {
+			Name    string `json:"name"`
+			Address string `json:"address"`
+		}
+		if json.Unmarshal(body, &pending) == nil && len(pending) > 0 {
+			for devID, info := range pending {
+				name := strings.TrimSpace(info.Name)
+				if name == "" {
+					if len(devID) >= 7 {
+						name = "PC-" + devID[:7]
+					} else {
+						name = devID
+					}
+				}
+				payload, _ := json.Marshal(map[string]any{
+					"deviceID":          devID,
+					"name":              name,
+					"addresses":         []string{"dynamic"},
+					"autoAcceptFolders": true,
+				})
+				if _, err := s.doAPI("POST", "/rest/config/devices", payload); err == nil {
+					s.unsharedDevices[strings.ToUpper(devID)] = true
+				}
+			}
 		}
 	}
 
-	if len(addedIDs) == 0 {
+	if len(s.unsharedDevices) == 0 {
 		return
 	}
 
-	// Share existing folders with newly accepted LAN devices
+	// Share existing folders with newly accepted LAN devices (retried on next tick if it fails)
 	fBody, err := s.doAPI("GET", "/rest/config/folders", nil)
 	if err != nil {
 		return
@@ -406,15 +498,19 @@ func (s *syncthingRunner) acceptPendingDevices() {
 				}
 			}
 		}
-		for _, newID := range addedIDs {
-			if !hasDev[strings.ToUpper(newID)] {
+		for newID := range s.unsharedDevices {
+			if !hasDev[newID] {
 				fDevs = append(fDevs, map[string]any{"deviceID": newID})
 			}
 		}
 		fm["devices"] = fDevs
 	}
-	if updated, err := json.Marshal(folders); err == nil {
-		_, _ = s.doAPI("PUT", "/rest/config/folders", updated)
+	updated, err := json.Marshal(folders)
+	if err != nil {
+		return
+	}
+	if _, err := s.doAPI("PUT", "/rest/config/folders", updated); err == nil {
+		s.unsharedDevices = make(map[string]bool)
 	}
 }
 
@@ -462,12 +558,32 @@ func readAPIKey(configPath string) (string, error) {
 	return cfg.GUI.APIKey, nil
 }
 
-func readHubEntries(path string) []hubEntry {
+func isValidDeviceID(id string) bool {
+	parts := strings.Split(id, "-")
+	if len(parts) != 8 {
+		return false
+	}
+	for _, p := range parts {
+		if len(p) != 7 {
+			return false
+		}
+		for i := 0; i < len(p); i++ {
+			c := p[i]
+			if !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func readHubEntries(path string) ([]hubEntry, []string) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var hubs []hubEntry
+	var invalid []string
 	for _, rawLine := range strings.Split(string(data), "\n") {
 		line := strings.TrimSpace(rawLine)
 		if idx := strings.Index(line, "#"); idx >= 0 {
@@ -477,11 +593,16 @@ func readHubEntries(path string) []hubEntry {
 			continue
 		}
 		fields := strings.Fields(line)
-		entry := hubEntry{ID: strings.ToUpper(fields[0])}
+		id := strings.ToUpper(fields[0])
+		if !isValidDeviceID(id) {
+			invalid = append(invalid, fields[0])
+			continue
+		}
+		entry := hubEntry{ID: id}
 		if len(fields) > 1 {
 			entry.Address = fields[1]
 		}
 		hubs = append(hubs, entry)
 	}
-	return hubs
+	return hubs, invalid
 }

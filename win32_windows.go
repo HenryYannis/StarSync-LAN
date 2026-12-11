@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -26,31 +28,32 @@ var (
 	advapi32 = syscall.NewLazyDLL("advapi32.dll")
 	ole32    = syscall.NewLazyDLL("ole32.dll")
 
-	procCreateMutexW        = kernel32.NewProc("CreateMutexW")
-	procGetModuleHandleW    = kernel32.NewProc("GetModuleHandleW")
-	procRegisterClassExW    = user32.NewProc("RegisterClassExW")
-	procCreateWindowExW     = user32.NewProc("CreateWindowExW")
-	procDefWindowProcW      = user32.NewProc("DefWindowProcW")
-	procGetMessageW         = user32.NewProc("GetMessageW")
-	procTranslateMessage    = user32.NewProc("TranslateMessage")
-	procDispatchMessageW    = user32.NewProc("DispatchMessageW")
-	procPostQuitMessage     = user32.NewProc("PostQuitMessage")
-	procCreatePopupMenu     = user32.NewProc("CreatePopupMenu")
-	procAppendMenuW         = user32.NewProc("AppendMenuW")
-	procTrackPopupMenu      = user32.NewProc("TrackPopupMenu")
-	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
-	procGetCursorPos        = user32.NewProc("GetCursorPos")
-	procDestroyMenu         = user32.NewProc("DestroyMenu")
-	procLoadImageW          = user32.NewProc("LoadImageW")
-	procPostMessageW        = user32.NewProc("PostMessageW")
-	procMessageBoxW         = user32.NewProc("MessageBoxW")
-	procGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
-	procEnumWindows         = user32.NewProc("EnumWindows")
-	procGetWindowTextW      = user32.NewProc("GetWindowTextW")
-	procGetClassNameW       = user32.NewProc("GetClassNameW")
-	procIsWindowVisible     = user32.NewProc("IsWindowVisible")
-	procSetWindowPos        = user32.NewProc("SetWindowPos")
-	procShowWindow          = user32.NewProc("ShowWindow")
+	procCreateMutexW           = kernel32.NewProc("CreateMutexW")
+	procGetModuleHandleW       = kernel32.NewProc("GetModuleHandleW")
+	procRegisterClassExW       = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW        = user32.NewProc("CreateWindowExW")
+	procDefWindowProcW         = user32.NewProc("DefWindowProcW")
+	procGetMessageW            = user32.NewProc("GetMessageW")
+	procTranslateMessage       = user32.NewProc("TranslateMessage")
+	procDispatchMessageW       = user32.NewProc("DispatchMessageW")
+	procPostQuitMessage        = user32.NewProc("PostQuitMessage")
+	procCreatePopupMenu        = user32.NewProc("CreatePopupMenu")
+	procAppendMenuW            = user32.NewProc("AppendMenuW")
+	procTrackPopupMenu         = user32.NewProc("TrackPopupMenu")
+	procSetForegroundWindow    = user32.NewProc("SetForegroundWindow")
+	procGetCursorPos           = user32.NewProc("GetCursorPos")
+	procDestroyMenu            = user32.NewProc("DestroyMenu")
+	procLoadImageW             = user32.NewProc("LoadImageW")
+	procPostMessageW           = user32.NewProc("PostMessageW")
+	procMessageBoxW            = user32.NewProc("MessageBoxW")
+	procGetSystemMetrics       = user32.NewProc("GetSystemMetrics")
+	procEnumWindows            = user32.NewProc("EnumWindows")
+	procGetWindowTextW         = user32.NewProc("GetWindowTextW")
+	procGetClassNameW          = user32.NewProc("GetClassNameW")
+	procIsWindowVisible        = user32.NewProc("IsWindowVisible")
+	procSetWindowPos           = user32.NewProc("SetWindowPos")
+	procShowWindow             = user32.NewProc("ShowWindow")
+	procRegisterWindowMessageW = user32.NewProc("RegisterWindowMessageW")
 
 	procShellNotifyIconW    = shell32.NewProc("Shell_NotifyIconW")
 	procShellExecuteW       = shell32.NewProc("ShellExecuteW")
@@ -58,6 +61,7 @@ var (
 	procSHGetPathFromIDListW = shell32.NewProc("SHGetPathFromIDListW")
 
 	procCoInitializeEx = ole32.NewProc("CoInitializeEx")
+	procCoUninitialize = ole32.NewProc("CoUninitialize")
 	procCoTaskMemFree  = ole32.NewProc("CoTaskMemFree")
 
 	procRegOpenKeyExW    = advapi32.NewProc("RegOpenKeyExW")
@@ -67,16 +71,25 @@ var (
 	procRegCloseKey      = advapi32.NewProc("RegCloseKey")
 )
 
+var (
+	procCreateJobObjectW         = kernel32.NewProc("CreateJobObjectW")
+	procSetInformationJobObject   = kernel32.NewProc("SetInformationJobObject")
+	procAssignProcessToJobObject = kernel32.NewProc("AssignProcessToJobObject")
+	procCloseHandle              = kernel32.NewProc("CloseHandle")
+)
+
 const (
 	errorAlreadyExists = 183
 
-	wmDestroy       = 0x0002
-	wmClose         = 0x0010
-	wmCommand       = 0x0111
-	wmUser          = 0x0400
-	wmTrayCallback  = wmUser + 1
-	wmLButtonDblClk = 0x0203
-	wmRButtonUp     = 0x0205
+	wmDestroy         = 0x0002
+	wmClose           = 0x0010
+	wmQueryEndSession = 0x0011
+	wmEndSession      = 0x0016
+	wmCommand         = 0x0111
+	wmUser            = 0x0400
+	wmTrayCallback    = wmUser + 1
+	wmLButtonDblClk   = 0x0203
+	wmRButtonUp       = 0x0205
 
 	nimAdd    = 0x00000000
 	nimModify = 0x00000001
@@ -101,6 +114,7 @@ const (
 	keyRead         = 0x20019
 	keySetValue     = 0x0002
 	regSZ           = 1
+	regExpandSZ     = 2
 
 	cmdOpenUI      = 1001
 	cmdAutoStart   = 1002
@@ -190,7 +204,14 @@ func askYesNo(title, text string) bool {
 	return ret == idYes
 }
 
+var updateChecking int32
+
 func checkForUpdates() {
+	if !atomic.CompareAndSwapInt32(&updateChecking, 0, 1) {
+		return
+	}
+	defer atomic.StoreInt32(&updateChecking, 0)
+
 	client := &http.Client{Timeout: 5 * time.Second}
 	req, err := http.NewRequest("GET", githubLatestAPI, nil)
 	if err != nil {
@@ -269,7 +290,10 @@ func pickFolder(title string) (string, bool) {
 	const bifReturnOnlyFSDirs = 0x00000001
 	const bifNewDialogStyle = 0x00000040
 
-	procCoInitializeEx.Call(0, coinitApartmentThreaded)
+	hr, _, _ := procCoInitializeEx.Call(0, coinitApartmentThreaded)
+	if hr == 0 || hr == 1 {
+		defer procCoUninitialize.Call()
+	}
 
 	titlePtr, _ := syscall.UTF16PtrFromString(title)
 	var displayBuf [260]uint16
@@ -299,7 +323,7 @@ func openExternalURL(url string) {
 	procShellExecuteW.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(target)), 0, 0, swShowNormal)
 }
 
-func openURL(url string) {
+func openURL(url string, waitCenter bool) {
 	if browser := findAppModeBrowser(); browser != "" {
 		w, h, x, y := centeredWindowRect()
 		if existing := findWebUIWindows(); len(existing) > 0 {
@@ -313,7 +337,11 @@ func openURL(url string) {
 			fmt.Sprintf("--window-position=%d,%d", x, y),
 		)
 		if err := cmd.Start(); err == nil {
-			go enforceCenteredWindow(w, h, x, y)
+			if waitCenter {
+				enforceCenteredWindow(w, h, x, y)
+			} else {
+				go enforceCenteredWindow(w, h, x, y)
+			}
 			return
 		}
 	}
@@ -377,32 +405,35 @@ func closeWebUIWindow() {
 	}
 }
 
+var enumWebUIWindowsCallback = syscall.NewCallback(func(hwnd uintptr, lParam uintptr) uintptr {
+	visible, _, _ := procIsWindowVisible.Call(hwnd)
+	if visible == 0 {
+		return 1
+	}
+
+	var classBuf [64]uint16
+	nClass, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&classBuf[0])), uintptr(len(classBuf)))
+	if nClass == 0 || syscall.UTF16ToString(classBuf[:nClass]) != "Chrome_WidgetWin_1" {
+		return 1
+	}
+
+	var titleBuf [256]uint16
+	nTitle, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&titleBuf[0])), uintptr(len(titleBuf)))
+	if nTitle == 0 {
+		return 1
+	}
+	title := syscall.UTF16ToString(titleBuf[:nTitle])
+	if strings.HasSuffix(title, "| Syncthing") || title == "Syncthing" || title == "127.0.0.1:8384" {
+		foundPtr := (*[]uintptr)(unsafe.Pointer(lParam))
+		*foundPtr = append(*foundPtr, hwnd)
+	}
+	return 1
+})
+
 func findWebUIWindows() []uintptr {
 	var found []uintptr
-	cb := syscall.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
-		visible, _, _ := procIsWindowVisible.Call(hwnd)
-		if visible == 0 {
-			return 1
-		}
-
-		var classBuf [64]uint16
-		nClass, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&classBuf[0])), uintptr(len(classBuf)))
-		if nClass == 0 || syscall.UTF16ToString(classBuf[:nClass]) != "Chrome_WidgetWin_1" {
-			return 1
-		}
-
-		var titleBuf [256]uint16
-		nTitle, _, _ := procGetWindowTextW.Call(hwnd, uintptr(unsafe.Pointer(&titleBuf[0])), uintptr(len(titleBuf)))
-		if nTitle == 0 {
-			return 1
-		}
-		title := syscall.UTF16ToString(titleBuf[:nTitle])
-		if strings.HasSuffix(title, "| Syncthing") || title == "Syncthing" || title == "127.0.0.1:8384" {
-			found = append(found, hwnd)
-		}
-		return 1
-	})
-	procEnumWindows.Call(cb, 0)
+	procEnumWindows.Call(enumWebUIWindowsCallback, uintptr(unsafe.Pointer(&found)))
+	runtime.KeepAlive(&found)
 	return found
 }
 
@@ -433,17 +464,112 @@ func findAppModeBrowser() string {
 const runSubKey = `Software\Microsoft\Windows\CurrentVersion\Run`
 const appRegName = "StarSyncLAN"
 
-func isAutoStartEnabled() bool {
+// Job Object support: ensure child processes (syncthing.exe) are terminated
+// by the kernel when this process exits for ANY reason (crash, force-kill),
+// so they never become orphans holding port 8384.
+const (
+	jobObjectExtendedLimitInformationClass = 9
+	jobObjectLimitKillOnJobClose           = 0x00002000
+)
+
+type jobObjectBasicLimitInformation struct {
+	PerProcessUserTimeLimit int64
+	PerJobUserTimeLimit     int64
+	LimitFlags              uint32
+	MinimumWorkingSetSize   uintptr
+	MaximumWorkingSetSize   uintptr
+	ActiveProcessLimit      uint32
+	Affinity                uintptr
+	PriorityClass           uint32
+	SchedulingClass         uint32
+}
+
+type ioCounters struct {
+	ReadOperationCount  uint64
+	WriteOperationCount uint64
+	OtherOperationCount uint64
+	ReadTransferCount   uint64
+	WriteTransferCount  uint64
+	OtherTransferCount  uint64
+}
+
+type jobObjectExtendedLimitInformation struct {
+	BasicLimitInformation jobObjectBasicLimitInformation
+	IoInfo                ioCounters
+	ProcessMemoryLimit    uintptr
+	JobMemoryLimit        uintptr
+	PeakProcessMemoryUsed uintptr
+	PeakJobMemoryUsed     uintptr
+}
+
+// newKillOnCloseJob creates a Job Object configured to terminate all its
+// processes when the last handle to it is closed. Returns 0 on failure.
+// The caller must keep the handle open for as long as the child should live.
+func newKillOnCloseJob() uintptr {
+	hJob, _, _ := procCreateJobObjectW.Call(0, 0)
+	if hJob == 0 {
+		return 0
+	}
+	var info jobObjectExtendedLimitInformation
+	info.BasicLimitInformation.LimitFlags = jobObjectLimitKillOnJobClose
+	r, _, _ := procSetInformationJobObject.Call(
+		hJob,
+		jobObjectExtendedLimitInformationClass,
+		uintptr(unsafe.Pointer(&info)),
+		unsafe.Sizeof(info),
+	)
+	if r == 0 {
+		procCloseHandle.Call(hJob) // no processes assigned yet: closing is a no-op
+		return 0
+	}
+	return hJob
+}
+
+// assignProcessToJob adds a child process to the job (best effort: on old
+// Windows versions it may fail if the process is already in another job).
+func assignProcessToJob(hJob uintptr, cmd *exec.Cmd) {
+	if hJob == 0 || cmd == nil || cmd.Process == nil {
+		return
+	}
+	procAssignProcessToJobObject.Call(hJob, uintptr(cmd.Process.Handle))
+}
+
+func closeJobHandle(hJob uintptr) {
+	if hJob != 0 {
+		procCloseHandle.Call(hJob)
+	}
+}
+
+func expectedAutoStartValue(exePath string) string {
+	return `"` + exePath + `" --autostart`
+}
+
+func getAutoStartValue() string {
 	subKey, _ := syscall.UTF16PtrFromString(runSubKey)
 	valName, _ := syscall.UTF16PtrFromString(appRegName)
 	var hKey uintptr
 	r, _, _ := procRegOpenKeyExW.Call(hkeyCurrentUser, uintptr(unsafe.Pointer(subKey)), 0, keyRead, uintptr(unsafe.Pointer(&hKey)))
 	if r != 0 {
-		return false
+		return ""
 	}
 	defer procRegCloseKey.Call(hKey)
-	r, _, _ = procRegQueryValueExW.Call(hKey, uintptr(unsafe.Pointer(valName)), 0, 0, 0, 0)
-	return r == 0
+
+	var dataType uint32
+	var byteLen uint32
+	r, _, _ = procRegQueryValueExW.Call(hKey, uintptr(unsafe.Pointer(valName)), 0, uintptr(unsafe.Pointer(&dataType)), 0, uintptr(unsafe.Pointer(&byteLen)))
+	if r != 0 || byteLen == 0 || (dataType != regSZ && dataType != regExpandSZ) {
+		return ""
+	}
+	buf := make([]uint16, (byteLen+1)/2)
+	r, _, _ = procRegQueryValueExW.Call(hKey, uintptr(unsafe.Pointer(valName)), 0, uintptr(unsafe.Pointer(&dataType)), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&byteLen)))
+	if r != 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(buf)
+}
+
+func isAutoStartEnabled() bool {
+	return strings.TrimSpace(getAutoStartValue()) != ""
 }
 
 func setAutoStart(enable bool, exePath string) error {
@@ -464,7 +590,7 @@ func setAutoStart(enable bool, exePath string) error {
 		return nil
 	}
 
-	quoted := `"` + exePath + `" --autostart`
+	quoted := expectedAutoStartValue(exePath)
 	u16, _ := syscall.UTF16FromString(quoted)
 	byteLen := uint32(len(u16) * 2)
 	r, _, _ = procRegSetValueExW.Call(
@@ -487,9 +613,22 @@ type trayApp struct {
 	exePath   string
 	onOpenUI  func()
 	onExit    func()
+	exitOnce  sync.Once
+}
+
+func (a *trayApp) shutdown() {
+	a.exitOnce.Do(func() {
+		a.removeTrayIcon()
+		if a.onExit != nil {
+			a.onExit()
+		}
+	})
 }
 
 func runTray(iconPath, exePath string, onOpenUI, onExit func()) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	app := &trayApp{
 		exePath:  exePath,
 		onOpenUI: onOpenUI,
@@ -501,7 +640,14 @@ func runTray(iconPath, exePath string, onOpenUI, onExit func()) {
 	iconPathPtr, _ := syscall.UTF16PtrFromString(iconPath)
 	app.icon, _, _ = procLoadImageW.Call(0, uintptr(unsafe.Pointer(iconPathPtr)), imageIcon, 0, 0, lrLoadFromFile|lrDefaultSize)
 
+	taskbarMsgName, _ := syscall.UTF16PtrFromString("TaskbarCreated")
+	wmTaskbarCreated, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(taskbarMsgName)))
+
 	wndProc := syscall.NewCallback(func(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
+		if wmTaskbarCreated != 0 && uintptr(uMsg) == wmTaskbarCreated {
+			app.addTrayIcon("StarSync-LAN (双击打开管理界面)")
+			return 0
+		}
 		switch uMsg {
 		case wmTrayCallback:
 			switch uint32(lParam) {
@@ -527,15 +673,19 @@ func runTray(iconPath, exePath string, onOpenUI, onExit func()) {
 			case cmdCheckUpdate:
 				go checkForUpdates()
 			case cmdExit:
-				app.removeTrayIcon()
-				if app.onExit != nil {
-					app.onExit()
-				}
+				app.shutdown()
 				procPostQuitMessage.Call(0)
 			}
 			return 0
+		case wmQueryEndSession:
+			return 1
+		case wmEndSession:
+			if wParam != 0 {
+				app.shutdown()
+			}
+			return 0
 		case wmDestroy:
-			app.removeTrayIcon()
+			app.shutdown()
 			procPostQuitMessage.Call(0)
 			return 0
 		}

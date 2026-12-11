@@ -6,12 +6,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 func main() {
 	if _, ok := acquireSingleInstance("Global\\StarSyncLAN_SingleInstance"); !ok {
 		// Already running: open the local Web UI directly for convenience
-		openURL(syncthingAPIURL)
+		openURL(syncthingAPIURL, true)
 		return
 	}
 
@@ -24,7 +25,7 @@ func main() {
 	exeDir := filepath.Dir(exePath)
 
 	// Auto-enable startup on launch (updates path if portable folder was moved)
-	if !isAutoStartEnabled() {
+	if !strings.EqualFold(getAutoStartValue(), expectedAutoStartValue(exePath)) {
 		_ = setAutoStart(true, exePath)
 	}
 
@@ -54,7 +55,7 @@ func main() {
 		iconPath,
 		exePath,
 		func() {
-			openURL(syncthingAPIURL)
+			openURL(syncthingAPIURL, false)
 		},
 		func() {
 			cancel()
