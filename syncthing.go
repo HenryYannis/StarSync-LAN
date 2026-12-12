@@ -352,9 +352,15 @@ func (s *syncthingRunner) applyStarSyncConfig(myID string, hubs []hubEntry, isHu
 			folders = []any{}
 		}
 	} else {
+		// Only the default folder is auto-managed (peer hubs re-added on
+		// startup). Manually created folders are left untouched so user
+		// sharing choices persist.
 		for _, f := range folders {
 			fm, ok := f.(map[string]any)
 			if !ok {
+				continue
+			}
+			if id, _ := fm["id"].(string); id != defaultFolderID {
 				continue
 			}
 			fDevs, _ := fm["devices"].([]any)
@@ -399,8 +405,9 @@ func (s *syncthingRunner) hubAutoAcceptLoop(ctx context.Context) {
 }
 
 // seedUnsharedDevices scans the current config on hub startup and marks any
-// configured device that is missing from at least one folder's device list,
-// so the next hubAutoAcceptLoop tick re-shares folders with it.
+// configured device that is missing from the default folder's device list,
+// so the next hubAutoAcceptLoop tick re-shares it. Only the default folder is
+// auto-managed; manually created folders are left exactly as configured.
 func (s *syncthingRunner) seedUnsharedDevices(myID string) {
 	dBody, err := s.doAPI("GET", "/rest/config/devices", nil)
 	if err != nil {
@@ -427,6 +434,10 @@ func (s *syncthingRunner) seedUnsharedDevices(myID string) {
 		}
 		upID := strings.ToUpper(id)
 		for _, fm := range folders {
+			fid, _ := fm["id"].(string)
+			if fid != defaultFolderID {
+				continue
+			}
 			fDevs, _ := fm["devices"].([]any)
 			present := false
 			for _, fd := range fDevs {
@@ -489,6 +500,13 @@ func (s *syncthingRunner) acceptPendingDevices() {
 		return
 	}
 	for _, fm := range folders {
+		// Auto-sharing only applies to the default folder; folders added
+		// manually (via the GUI) keep whatever sharing the user configured,
+		// so unchecking a device there is never silently reverted.
+		fid, _ := fm["id"].(string)
+		if fid != defaultFolderID {
+			continue
+		}
 		fDevs, _ := fm["devices"].([]any)
 		hasDev := make(map[string]bool)
 		for _, fd := range fDevs {
