@@ -90,3 +90,10 @@ Place `syncthing.exe` (v1.27.0 for Windows 7 compatibility) alongside `StarSync.
 ## Credits
 
 Built on top of the open-source [Syncthing](https://syncthing.net/) project (MPL-2.0).
+
+---
+
+## License
+
+- The Go tray wrapper in this project is released under the **MIT** license; see [LICENSE](LICENSE).
+- The bundled sync engine `core/syncthing.exe` is **Syncthing v1.27.0**, licensed under **MPL-2.0**; its license text ships as `core/LICENSE`, and the source is available at [syncthing/syncthing](https://github.com/syncthing/syncthing/releases/tag/v1.27.0).

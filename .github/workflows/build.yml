@@ -56,7 +56,9 @@ jobs:
           unzip -q syncthing.zip
           mkdir -p dist/StarSync/core
           cp "syncthing-windows-${ST_ARCH}-${SYNCTHING_VER}/syncthing.exe" dist/StarSync/core/syncthing.exe
-          cp hubs.txt dist/StarSync/
+          # MPL-2.0 requires the license text to accompany the distributed binary
+          curl -fsSL -o dist/StarSync/core/LICENSE "https://raw.githubusercontent.com/syncthing/syncthing/${SYNCTHING_VER}/LICENSE"
+          cp hubs.txt LICENSE dist/StarSync/
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4

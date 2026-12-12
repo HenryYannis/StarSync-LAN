@@ -93,3 +93,10 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui -s -w" 
 ## 致謝
 
 本專案核心同步引擎基於開源專案 [Syncthing](https://syncthing.net/)（MPL-2.0 授權）。
+
+---
+
+## 授權條款
+
+- 本專案（Go 系統匣包裝器）以 **MIT** 授權條款開源，全文見 [LICENSE](LICENSE)。
+- 分發包內附的同步引擎 `core/syncthing.exe` 為 **Syncthing v1.27.0**，採用 **MPL-2.0** 授權條款，其授權文本隨包提供於 `core/LICENSE`，原始碼見 [syncthing/syncthing](https://github.com/syncthing/syncthing/releases/tag/v1.27.0)。
