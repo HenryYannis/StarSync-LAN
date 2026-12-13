@@ -32,11 +32,15 @@ Traditional full-mesh P2P sync tools (such as VerySync or Resilio Sync, or manua
 ## Key Features
 
 - **Multi-Hub Star Topology**: List `2–3` reliable host PCs in `hubs.txt`. Leaf PCs only connect to hubs; hubs automatically mesh with each other and sync everything across the LAN.
-- **Zero-Click Auto-Pairing**: Eliminates Syncthing's tedious two-way manual approval. Leaf PCs auto-add hubs on startup, and hub PCs automatically accept LAN leaf devices and shared folders via the local REST API.
+- **Zero-Click Default Folder Pairing**: Eliminates Syncthing's tedious two-way manual approval. Leaf PCs auto-add hubs on startup, and hub PCs automatically accept LAN leaf devices and share the **default sync folder** via the local REST API.
 - **Single Unified Portable Package**: One identical `.zip` for all machines — no separate server/client installers. All state, certs, and DB live in `./data`.
 - **Congestion-Aware LAN Tuning**: Automatically disables Global Discovery, Relaying, NAT/UPnP, anonymous telemetry, and auto-upgrades, while capping concurrent folder scans to eliminate unnecessary WAN/background chatter.
 - **Ultra-Lightweight Native Win32 Tray**: Pure Go wrapper (no Electron, no Python runtime), instant startup, minimal RAM footprint, automatic `HKCU\...\Run` startup registration, and clean shutdown of child `syncthing.exe`.
 - **Broad Windows Compatibility**: Built with **Go 1.20** + **Syncthing v1.27.0** (auto-upgrade disabled), running smoothly on **Windows 7**, **Windows 10**, and **Windows 11**.
+
+> 📌 **Default vs. Extra Folder Sharing Rules (By Design, Not a Bug)**:
+> - **Default shared folder (`starsync-shared`)**: Intended for fleet-wide zero-config sync. Hubs automatically share it with all paired devices and re-ensure missing devices on startup—**do not use the default folder if you want to exclude specific devices**.
+> - **Manually added extra folders (e.g., teacher-only or group folders)**: **Never** auto-shared fleet-wide. Hubs keep "Auto Accept Folders" disabled, so a receiving hub must click **Add** once in the Web UI to accept a new extra folder, and unchecking any device on a hub stays permanent without bouncing back. *(Leaf PCs still auto-accept folders shared by hubs so teachers can push extra folders to selected students without manual clicks on student PCs.)*
 
 ---
 
