@@ -2,7 +2,7 @@
 
 **简体中文** | [繁體中文](README.zh-Hant.md) | [English](README.en.md)
 
-基于 Syncthing 的轻量级局域网多中心星型（Multi-Hub Star）文件同步工具 —— 专为告别 Wi-Fi 广播风暴而设计。适用于小型公司、培训机构、电脑教室、实验室等数十台设备在同一局域网内的零配置团队文件同步。
+基于 Syncthing 的轻量级局域网多中心星型（Multi-Hub Star）文件同步工具 —— 专为告别全网状 P2P 导致的 Wi-Fi 空口拥塞与连接爆炸而设计。适用于小型公司、培训机构、电脑教室、实验室等数十台设备在同一局域网内的零配置团队文件同步。
 
 [![Build Portable ZIP](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml/badge.svg)](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml)
 ![Go Version](https://img.shields.io/badge/Go-1.20-00ADD8?logo=go&logoColor=white)
@@ -14,17 +14,17 @@
 
 ## 为什么做 StarSync-LAN？
 
-传统的 P2P 同步工具（如 Resilio Sync、微力同步或默认全网状配置的 Syncthing）会让局域网内的所有设备两两互连（**Full Mesh**）。当同一个 Wi-Fi 下有 $N$ 台设备时，连接数会按 $\frac{N(N-1)}{2}$ 爆炸式增长：
+传统的全网状 P2P 同步工具（如微力同步、Resilio Sync 等会自动组成全网状互连的工具，或手动配对成网状的 Syncthing）会让局域网内的所有设备两两互连（**Full Mesh**）。当同一个 Wi-Fi 下有 $N$ 台设备时，连接数会按 $\frac{N(N-1)}{2}$ 爆炸式增长：
 
-- **35 台电脑全网互连** = **595 对** P2P 连接、持续的局域网广播发现、双倍无线空口消耗（`电脑A -> 路由器 -> 电脑B`），直接拖垮家用/运营商路由器的转发性能与 Wi-Fi 体验。
-- **35 台电脑使用 StarSync-LAN（3 中心星型）** = 约 **100 对**连接，终端设备之间零互连风暴，且任意一台中心机离线时其余中心机仍可继续完成全网同步。
+- **35 台电脑全网互连** = **595 对** P2P 连接、持续的心跳与索引同步扇出、双倍无线空口消耗（`电脑A -> 路由器 -> 电脑B`），很容易耗尽家用/运营商路由器的 Wi-Fi 空口资源与转发能力。
+- **35 台电脑使用 StarSync-LAN（3 中心星型）** = **99 对**连接（约 100 对），终端设备之间零直连互传，大幅降低无线信道争用与路由器负载；且任意一台中心机离线时，其余中心机仍可继续完成全网同步。
 
 ```text
   传统全网状互连 (595 对连接)               StarSync-LAN 多中心星型 (~100 对连接)
         PC1 ─── PC2 ─── PC3                        Hub-1 ═══════ Hub-2
          │  ╲  ╱ │  ╲  ╱ │                        ╱  │  ╲       ╱  │  ╲
         PC4 ─── PC5 ─── PC6                     PC1 PC2 PC3   PC4 PC5 PC6
-    (Wi-Fi 空口打满、广播风暴)                   (终端只连中心节点，零风暴)
+   (Wi-Fi 空口拥塞、连接数爆炸)                (终端只连中心节点，大幅减负)
 ```
 
 ---
@@ -34,7 +34,7 @@
 - **多中心星型拓扑**：在 `hubs.txt` 中指定 `2~3` 台常开机的主力机作为中心节点（Hub）。终端机只连中心节点，中心节点之间自动互连并同步全网文件。
 - **零配置“无双向点击”配对**：彻底消除原版 Syncthing 繁琐的双向手动确认。终端机首次启动自动绑定中心节点，中心节点后台通过本地 REST API 自动放行局域网新设备与共享目录。
 - **全网统一绿色压缩包**：所有电脑使用完全相同的一份 `.zip`（不区分服务端/客户端安装包），所有配置、证书与索引数据库均保存在 `./data` 目录，解压即用。
-- **局域网防风暴调优**：自动关闭全局发现（Global Discovery）、公网中继（Relaying）、UPnP、匿名统计上报与自动升级，并限制并发扫盘数以保护普通路由器。
+- **局域网防拥塞调优**：自动关闭全局发现（Global Discovery）、公网中继（Relaying）、UPnP、匿名统计上报与自动升级，并限制并发目录同步数，减少不必要的后台探测与公网开销。
 - **极简原生 Win32 托盘**：纯 Go 编写（无 Electron/Python 运行库），老旧电脑秒开、极低内存占用，自动注册当前用户开机自启（`HKCU\...\Run`），退出时干净关闭子进程 `syncthing.exe`。
 - **全 Windows 兼容**：基于 **Go 1.20** + **Syncthing v1.27.0**（已禁用自动升级），同一份包兼容 **Windows 7 / Windows 10 / Windows 11**。
 
@@ -52,7 +52,7 @@
      ```text
      XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX tcp://192.168.1.100:22000
      ```
-3. **批量分发**：将包含已填好 `hubs.txt` 的整个 `StarSync` 文件夹拷贝到其余所有电脑，每台双击运行一次 `StarSync.exe` 即可自动组网、自动配对并开启开机自启动。
+3. **批量分发**：将包含已填好 `hubs.txt` 的整个 `StarSync` 文件夹拷贝到其余所有电脑，每台双击运行一次 `StarSync.exe`，在弹窗中选择本地同步目录后即可自动组网、自动配对并开启开机自启动。
 
 ---
 
@@ -61,16 +61,21 @@
 - **双击托盘图标**：在默认浏览器打开 `http://127.0.0.1:8384`，可查看已连接设备、同步进度或修改同步文件夹路径。
 - **右键菜单**：
   - `打开管理界面 (127.0.0.1:8384)`
-  - `开机自启动`（支持一键勾选/取消）
+  - `开机自启动`（支持一键勾选/取消，手动取消后不会再自动复选）
+  - `使用教程`
+  - `检查更新`
+  - `重启 StarSync`（热重启内核并重新加载 `hubs.txt`）
   - `退出 StarSync`（同步安全停止后台 `syncthing.exe`）
 
 ```text
 StarSync/
-├── StarSync.exe       # 纯 Go 1.20 原生 Win32 托盘启动器
-├── syncthing.exe      # 内置 Syncthing v1.27.0 内核
-├── hubs.txt           # 中心节点 Device ID 名单（建议 2~3 台）
-├── StarSyncFiles/     # 默认双向同步目录（可在网页端随时更改）
-└── data/              # 首次运行自动生成的便携配置、证书与索引库
+├── StarSync.exe           # 纯 Go 1.20 原生 Win32 托盘启动器
+├── hubs.txt               # 中心节点 Device ID 名单（建议 2~3 台）
+├── LICENSE                # MIT 许可证（Go 托盘包装器）
+├── core/
+│   ├── syncthing.exe      # 内置 Syncthing v1.27.0 内核
+│   └── LICENSE            # Syncthing MPL-2.0 许可证
+└── data/                  # 首次运行自动生成的便携配置、证书与索引库
 ```
 
 ---
@@ -83,7 +88,7 @@ StarSync/
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui -s -w" -o StarSync.exe .
 ```
 
-将编译出的 `StarSync.exe` 与 `syncthing.exe`（v1.27.0 以兼容 Win 7）放在同一目录即可运行。
+将编译出的 `StarSync.exe` 与 `core/syncthing.exe`（v1.27.0 以兼容 Win 7，或置于同目录）放在一起即可运行。
 
 ---
 

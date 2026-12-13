@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | [繁體中文](README.zh-Hant.md) | **English**
 
-A lightweight, zero-config, Multi-Hub Star Topology LAN file sync wrapper built on Syncthing — engineered to eliminate P2P broadcast storms on Wi-Fi networks. Ideal for small businesses, training centers, computer classrooms, and labs syncing files across dozens of PCs on a local network.
+A lightweight, zero-config, Multi-Hub Star Topology LAN file sync wrapper built on Syncthing — engineered to eliminate full-mesh P2P Wi-Fi airtime congestion and connection explosion. Ideal for small businesses, training centers, computer classrooms, and labs syncing files across dozens of PCs on a local network.
 
 [![Build Portable ZIP](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml/badge.svg)](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml)
 ![Go Version](https://img.shields.io/badge/Go-1.20-00ADD8?logo=go&logoColor=white)
@@ -14,17 +14,17 @@ A lightweight, zero-config, Multi-Hub Star Topology LAN file sync wrapper built 
 
 ## Why StarSync-LAN?
 
-Traditional P2P sync tools (such as Resilio Sync, VerySync, or default full-mesh Syncthing) connect every device to every other device (**Full Mesh**). With $N$ devices on a shared Wi-Fi network, peer connections scale quadratically as $\frac{N(N-1)}{2}$:
+Traditional full-mesh P2P sync tools (such as VerySync or Resilio Sync, or manually full-meshed Syncthing setups) connect every device to every other device (**Full Mesh**). With $N$ devices on a shared Wi-Fi network, peer connections scale quadratically as $\frac{N(N-1)}{2}$:
 
-- **35 PCs in Full Mesh** = **595** peer-to-peer connections, constant LAN discovery broadcasts, double Wi-Fi airtime consumption (`PC-A -> Router -> PC-B`), and consumer router NAT/CPU saturation.
-- **35 PCs in StarSync-LAN (3-Hub Star)** = **~100** connections, zero peer-to-peer chatter among leaf nodes, and high availability even if one hub is powered off.
+- **35 PCs in Full Mesh** = **595** peer-to-peer connections, constant keepalive and index-sync fan-out across all peers, double Wi-Fi airtime consumption (`PC-A -> Router -> PC-B`), and consumer/ISP router airtime and forwarding saturation.
+- **35 PCs in StarSync-LAN (3-Hub Star)** = **99** connections (~100 links), zero peer-to-peer links among leaf nodes to cut wireless contention and router load, and high availability even if one hub is powered off.
 
 ```text
   Traditional Full Mesh (595 links)        StarSync-LAN Multi-Hub Star (~100 links)
         PC1 ─── PC2 ─── PC3                        Hub-1 ═══════ Hub-2
          │  ╲  ╱ │  ╲  ╱ │                        ╱  │  ╲       ╱  │  ╲
         PC4 ─── PC5 ─── PC6                     PC1 PC2 PC3   PC4 PC5 PC6
-   (Broadcast storm on Wi-Fi/Router)         (Leaf PCs only talk to Hubs)
+  (Wi-Fi airtime & link saturation)           (Leaf PCs only talk to Hubs)
 ```
 
 ---
@@ -34,7 +34,7 @@ Traditional P2P sync tools (such as Resilio Sync, VerySync, or default full-mesh
 - **Multi-Hub Star Topology**: List `2–3` reliable host PCs in `hubs.txt`. Leaf PCs only connect to hubs; hubs automatically mesh with each other and sync everything across the LAN.
 - **Zero-Click Auto-Pairing**: Eliminates Syncthing's tedious two-way manual approval. Leaf PCs auto-add hubs on startup, and hub PCs automatically accept LAN leaf devices and shared folders via the local REST API.
 - **Single Unified Portable Package**: One identical `.zip` for all machines — no separate server/client installers. All state, certs, and DB live in `./data`.
-- **Anti-Storm LAN Tuning**: Automatically disables Global Discovery, Relaying, NAT/UPnP, anonymous telemetry, and auto-upgrades, while capping folder concurrency to protect consumer routers.
+- **Congestion-Aware LAN Tuning**: Automatically disables Global Discovery, Relaying, NAT/UPnP, anonymous telemetry, and auto-upgrades, while capping concurrent folder scans to eliminate unnecessary WAN/background chatter.
 - **Ultra-Lightweight Native Win32 Tray**: Pure Go wrapper (no Electron, no Python runtime), instant startup, minimal RAM footprint, automatic `HKCU\...\Run` startup registration, and clean shutdown of child `syncthing.exe`.
 - **Broad Windows Compatibility**: Built with **Go 1.20** + **Syncthing v1.27.0** (auto-upgrade disabled), running smoothly on **Windows 7**, **Windows 10**, and **Windows 11**.
 
@@ -52,7 +52,7 @@ Traditional P2P sync tools (such as Resilio Sync, VerySync, or default full-mesh
      ```text
      XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX tcp://192.168.1.100:22000
      ```
-3. **Deploy to All PCs**: Copy the entire `StarSync` folder (including the updated `hubs.txt`) to all remaining Windows PCs and double-click `StarSync.exe`. Every machine will auto-configure, auto-pair, and register auto-start.
+3. **Deploy to All PCs**: Copy the entire `StarSync` folder (including the updated `hubs.txt`) to all remaining Windows PCs, double-click `StarSync.exe`, and pick the local sync folder on first launch. Every machine will auto-configure, auto-pair, and register auto-start.
 
 ---
 
@@ -61,16 +61,21 @@ Traditional P2P sync tools (such as Resilio Sync, VerySync, or default full-mesh
 - **Double-click tray icon**: Opens `http://127.0.0.1:8384` in your default browser to inspect connected devices, sync progress, or change the synced folder path.
 - **Right-click tray menu**:
   - `打开管理界面 (127.0.0.1:8384)` — Open Web UI
-  - `开机自启动` — Toggle auto-start on Windows boot
+  - `开机自启动` — Toggle auto-start on Windows boot (manual opt-out persists across launches)
+  - `使用教程` — Open tutorial guide
+  - `检查更新` — Check for updates
+  - `重启 StarSync` — Restart `syncthing.exe` in place and reload `hubs.txt`
   - `退出 StarSync` — Cleanly shut down both the tray app and `syncthing.exe`
 
 ```text
 StarSync/
-├── StarSync.exe       # Pure Go 1.20 Win32 tray launcher
-├── syncthing.exe      # Bundled Syncthing v1.27.0 core
-├── hubs.txt           # List of Hub Device IDs (2–3 recommended)
-├── StarSyncFiles/     # Default bidirectional shared folder (customizable in Web UI)
-└── data/              # Auto-generated portable config, certs, and index DB
+├── StarSync.exe           # Pure Go 1.20 Win32 tray launcher
+├── hubs.txt               # List of Hub Device IDs (2–3 recommended)
+├── LICENSE                # MIT license (Go tray wrapper)
+├── core/
+│   ├── syncthing.exe      # Bundled Syncthing v1.27.0 core
+│   └── LICENSE            # Syncthing MPL-2.0 license text
+└── data/                  # Auto-generated portable config, certs, and index DB
 ```
 
 ---
@@ -83,7 +88,7 @@ No local Go toolchain is required if you use GitHub Actions (`.github/workflows/
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui -s -w" -o StarSync.exe .
 ```
 
-Place `syncthing.exe` (v1.27.0 for Windows 7 compatibility) alongside `StarSync.exe`.
+Place `core/syncthing.exe` (v1.27.0 for Windows 7 compatibility, or place it alongside `StarSync.exe`).
 
 ---
 

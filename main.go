@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 func main() {
@@ -23,11 +22,6 @@ func main() {
 	}
 	exePath, _ = filepath.Abs(exePath)
 	exeDir := filepath.Dir(exePath)
-
-	// Auto-enable startup on launch (updates path if portable folder was moved)
-	if !strings.EqualFold(getAutoStartValue(), expectedAutoStartValue(exePath)) {
-		_ = setAutoStart(true, exePath)
-	}
 
 	dataDir := filepath.Join(exeDir, "data")
 	_ = os.MkdirAll(dataDir, 0755)
@@ -51,11 +45,23 @@ func main() {
 		return
 	}
 
+	// Sync auto-start preference only after startup succeeds so cancelling the
+	// first-run folder picker does not leave a dangling Run registry entry.
+	syncAutoStartPreference(exePath, dataDir)
+
 	runTray(
 		iconPath,
 		exePath,
+		noAutoStartMarkerPath(dataDir),
 		func() {
 			openURL(syncthingAPIURL, false)
+		},
+		func(setTip func(string)) {
+			runner.restart(
+				ctx,
+				func() { setTip(restartingTrayTip) },
+				func() { setTip(defaultTrayTip) },
+			)
 		},
 		func() {
 			cancel()

@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **繁體中文** | [English](README.en.md)
 
-基於 Syncthing 的輕量級區域網路多中心星型（Multi-Hub Star）檔案同步工具 —— 專為告別 Wi-Fi 廣播風暴而設計。適用於小型公司、培訓機構、電腦教室、實驗室等數十台裝置在同一區域網路內的零配置團隊檔案同步。
+基於 Syncthing 的輕量級區域網路多中心星型（Multi-Hub Star）檔案同步工具 —— 專為告別全網狀 P2P 導致的 Wi-Fi 空口壅塞與連線爆炸而設計。適用於小型公司、培訓機構、電腦教室、實驗室等數十台裝置在同一區域網路內的零配置團隊檔案同步。
 
 [![Build Portable ZIP](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml/badge.svg)](https://github.com/HenryYannis/StarSync-LAN/actions/workflows/build.yml)
 ![Go Version](https://img.shields.io/badge/Go-1.20-00ADD8?logo=go&logoColor=white)
@@ -14,17 +14,17 @@
 
 ## 為什麼需要 StarSync-LAN？
 
-傳統的 P2P 同步工具（如 Resilio Sync、微力同步或預設全網狀配置的 Syncthing）會讓區域網路內的所有裝置兩兩互連（**Full Mesh**）。當同一個 Wi-Fi 下有 $N$ 台裝置時，連線數會以 $\frac{N(N-1)}{2}$ 呈平方倍暴增：
+傳統的全網狀 P2P 同步工具（如微力同步、Resilio Sync 等會自動組成全網狀互連的工具，或手動配對成網狀的 Syncthing）會讓區域網路內的所有裝置兩兩互連（**Full Mesh**）。當同一個 Wi-Fi 下有 $N$ 台裝置時，連線數會以 $\frac{N(N-1)}{2}$ 呈平方倍暴增：
 
-- **35 台電腦全網互連** = **595 對** P2P 連線、持續的區網廣播探索封包、雙倍無線空口消耗（`電腦A -> 路由器 -> 電腦B`），極易拖垮家用或電信商路由器的效能與 Wi-Fi 體驗。
-- **35 台電腦使用 StarSync-LAN（3 中心星型）** = 約 **100 對**連線，終端裝置之間零互連風暴，且任一台中心主機離線時，其餘中心主機仍可維持全網同步。
+- **35 台電腦全網互連** = **595 對** P2P 連線、持續的心跳與索引同步扇出、雙倍無線空口消耗（`電腦A -> 路由器 -> 電腦B`），極易耗盡家用或電信商路由器的 Wi-Fi 空口資源與轉發能力。
+- **35 台電腦使用 StarSync-LAN（3 中心星型）** = **99 對**連線（約 100 對），終端裝置之間零直連互傳，大幅降低無線通道爭用與路由器負載；且任一台中心主機離線時，其餘中心主機仍可維持全網同步。
 
 ```text
   傳統全網狀互連 (595 對連線)               StarSync-LAN 多中心星型 (~100 對連線)
         PC1 ─── PC2 ─── PC3                        Hub-1 ═══════ Hub-2
          │  ╲  ╱ │  ╲  ╱ │                        ╱  │  ╲       ╱  │  ╲
         PC4 ─── PC5 ─── PC6                     PC1 PC2 PC3   PC4 PC5 PC6
-    (Wi-Fi 空口塞爆、廣播風暴)                   (終端僅連中心節點，零風暴)
+   (Wi-Fi 空口壅塞、連線數爆炸)                (終端僅連中心節點，大幅減負)
 ```
 
 ---
@@ -34,7 +34,7 @@
 - **多中心星型拓撲**：在 `hubs.txt` 中指定 `2~3` 台常開機的主力電腦作為中心節點（Hub）。終端機僅連線至中心節點，中心節點之間自動互連並同步全網檔案。
 - **零設定「免雙向點擊」配對**：徹底解決原版 Syncthing 繁瑣的雙向手動確認問題。終端機首次啟動自動綁定中心節點，中心節點後台透過本地 REST API 自動放行區網新裝置與共享資料夾。
 - **全網統一免安裝可攜包**：所有電腦使用完全相同的一份 `.zip`（不區分伺服器/用戶端版本），所有設定、憑證與索引資料庫皆存放於 `./data` 目錄，解壓即用。
-- **區網防風暴最佳化**：自動關閉全域探索（Global Discovery）、公網中繼（Relaying）、UPnP、匿名統計回報與自動更新，並限制並行掃描數以保護消費級路由器。
+- **區網防壅塞最佳化**：自動關閉全域探索（Global Discovery）、公網中繼（Relaying）、UPnP、匿名統計回報與自動更新，並限制並行資料夾同步數，減少不必要的背景探測與外網流量。
 - **極簡原生 Win32 系統匣**：純 Go 開發（無 Electron/Python 執行環境），老舊電腦秒開、極低記憶體佔用，自動寫入目前使用者開機自啟（`HKCU\...\Run`），結束時乾淨關閉子程序 `syncthing.exe`。
 - **完整 Windows 相容性**：採用 **Go 1.20** + **Syncthing v1.27.0**（已停用自動更新），同一份壓縮檔即可相容 **Windows 7 / Windows 10 / Windows 11**。
 
@@ -52,7 +52,7 @@
      ```text
      XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX-XXXXXXX tcp://192.168.1.100:22000
      ```
-3. **批次分發**：將包含已填妥 `hubs.txt` 的整個 `StarSync` 資料夾複製到其餘所有電腦，每台雙擊執行一次 `StarSync.exe` 即可自動組網、自動配對並開啟開機自啟動。
+3. **批次分發**：將包含已填妥 `hubs.txt` 的整個 `StarSync` 資料夾複製到其餘所有電腦，每台雙擊執行一次 `StarSync.exe`，在彈窗中選擇本機同步資料夾後即可自動組網、自動配對並開啟開機自啟動。
 
 ---
 
@@ -61,16 +61,21 @@
 - **雙擊系統匣圖示**：以預設瀏覽器開啟 `http://127.0.0.1:8384`，可檢視已連線裝置、同步進度或變更同步資料夾路徑。
 - **右鍵選單**：
   - `打开管理界面 (127.0.0.1:8384)`
-  - `开机自启动`（支援一鍵勾選/取消）
+  - `开机自启动`（支援一鍵勾選/取消，手動取消後不會再自動復選）
+  - `使用教程`
+  - `检查更新`
+  - `重启 StarSync`（熱重啟核心並重新讀取 `hubs.txt`）
   - `退出 StarSync`（同步安全停止後台 `syncthing.exe`）
 
 ```text
 StarSync/
-├── StarSync.exe       # 純 Go 1.20 原生 Win32 系統匣啟動器
-├── syncthing.exe      # 內建 Syncthing v1.27.0 核心
-├── hubs.txt           # 中心節點 Device ID 名單（建議 2~3 台）
-├── StarSyncFiles/     # 預設雙向同步資料夾（可於網頁端隨時變更）
-└── data/              # 首次執行自動產生的可攜設定、憑證與索引庫
+├── StarSync.exe           # 純 Go 1.20 原生 Win32 系統匣啟動器
+├── hubs.txt               # 中心節點 Device ID 名單（建議 2~3 台）
+├── LICENSE                # MIT 授權條款（Go 系統匣包裝器）
+├── core/
+│   ├── syncthing.exe      # 內建 Syncthing v1.27.0 核心
+│   └── LICENSE            # Syncthing MPL-2.0 授權文本
+└── data/                  # 首次執行自動產生的可攜設定、憑證與索引庫
 ```
 
 ---
@@ -83,7 +88,7 @@ StarSync/
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-H windowsgui -s -w" -o StarSync.exe .
 ```
 
-將編譯出的 `StarSync.exe` 與 `syncthing.exe`（v1.27.0 以相容 Win 7）放置於同一目錄即可執行。
+將編譯出的 `StarSync.exe` 與 `core/syncthing.exe`（v1.27.0 以相容 Win 7，或置於同目錄）放在一起即可執行。
 
 ---
 

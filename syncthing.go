@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -43,6 +45,11 @@ type syncthingRunner struct {
 	hubsFile     string
 	chosenDir    string
 	hasChosenDir bool
+
+	lifecycleMu sync.Mutex
+	restarting  int32
+	runCancel   context.CancelFunc
+	wg          sync.WaitGroup
 
 	mu              sync.Mutex
 	cmd             *exec.Cmd
@@ -86,13 +93,26 @@ func hidePath(path string) {
 	}
 }
 
-func (s *syncthingRunner) start(ctx context.Context, openUIOnReady bool) error {
+func (s *syncthingRunner) start(appCtx context.Context, openUIOnReady bool) error {
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	return s.startLocked(appCtx, openUIOnReady)
+}
+
+func (s *syncthingRunner) startLocked(appCtx context.Context, openUIOnReady bool) error {
+	if err := appCtx.Err(); err != nil {
+		return err
+	}
 	if _, err := os.Stat(s.coreExe); err != nil {
 		return fmt.Errorf("未找到核心组件 syncthing.exe，请确保 core 目录完整: %w", err)
 	}
 	if err := os.MkdirAll(s.dataDir, 0755); err != nil {
 		return err
 	}
+
+	s.chosenDir = ""
+	s.hasChosenDir = false
+	s.unsharedDevices = make(map[string]bool)
 
 	configPath := filepath.Join(s.dataDir, "config.xml")
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
@@ -122,16 +142,15 @@ func (s *syncthingRunner) start(ctx context.Context, openUIOnReady bool) error {
 	}
 
 	cmdDone := make(chan struct{})
+	jobHandle := newKillOnCloseJob()
+	assignProcessToJob(jobHandle, cmd)
+
 	s.mu.Lock()
 	s.cmd = cmd
 	s.cmdDone = cmdDone
 	s.cmdErr = nil
+	s.jobHandle = jobHandle
 	s.mu.Unlock()
-
-	// Bind syncthing.exe to a kill-on-close Job Object so it can never become
-	// an orphan (e.g. if StarSync is force-killed from Task Manager)
-	s.jobHandle = newKillOnCloseJob()
-	assignProcessToJob(s.jobHandle, cmd)
 
 	go func() {
 		waitErr := cmd.Wait()
@@ -141,16 +160,21 @@ func (s *syncthingRunner) start(ctx context.Context, openUIOnReady bool) error {
 		close(cmdDone)
 	}()
 
+	runCtx, runCancel := context.WithCancel(appCtx)
+	s.runCancel = runCancel
+
+	s.wg.Add(1)
 	go func() {
-		myID, err := s.waitUntilReady(ctx, cmdDone)
+		defer s.wg.Done()
+		myID, err := s.waitUntilReady(runCtx, cmdDone)
 		if err != nil {
-			if ctx.Err() == nil {
+			if runCtx.Err() == nil {
 				go showMessageBox("StarSync-LAN 启动异常", err.Error())
 			}
 			return
 		}
 		hubs, invalidHubs := readHubEntries(s.hubsFile)
-		if len(invalidHubs) > 0 {
+		if len(invalidHubs) > 0 && runCtx.Err() == nil {
 			go showMessageBox("hubs.txt 格式警告", "以下中心节点 ID 格式无效，已自动跳过：\n"+strings.Join(invalidHubs, "\n"))
 		}
 		isHub := false
@@ -160,11 +184,11 @@ func (s *syncthingRunner) start(ctx context.Context, openUIOnReady bool) error {
 				break
 			}
 		}
-		if err := s.applyStarSyncConfig(myID, hubs, isHub); err != nil && ctx.Err() == nil {
+		if err := s.applyStarSyncConfig(myID, hubs, isHub); err != nil && runCtx.Err() == nil {
 			go showMessageBox("StarSync-LAN 配置失败", "应用星型拓扑配置失败: "+err.Error())
 		}
 		if isHub {
-			// Recover devices that were accepted but never got folders shared
+			// Recover devices that were accepted but never folder-shared
 			// (e.g. the process exited between the two API calls before restart)
 			s.seedUnsharedDevices(myID)
 		}
@@ -172,7 +196,7 @@ func (s *syncthingRunner) start(ctx context.Context, openUIOnReady bool) error {
 			openURL(syncthingAPIURL, false)
 		}
 		if isHub {
-			s.hubAutoAcceptLoop(ctx)
+			s.hubAutoAcceptLoop(runCtx)
 		}
 	}()
 
@@ -180,33 +204,72 @@ func (s *syncthingRunner) start(ctx context.Context, openUIOnReady bool) error {
 }
 
 func (s *syncthingRunner) stop() {
-	if s.apiKey != "" {
-		_, _ = s.doAPI("POST", "/rest/system/shutdown", nil)
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	s.stopLocked()
+}
+
+func (s *syncthingRunner) stopLocked() {
+	if s.runCancel != nil {
+		s.runCancel()
+		s.runCancel = nil
 	}
 
 	s.mu.Lock()
 	cmd := s.cmd
 	done := s.cmdDone
+	jobHandle := s.jobHandle
+	s.cmd = nil
+	s.cmdDone = nil
+	s.jobHandle = 0
 	s.mu.Unlock()
-	if cmd == nil || cmd.Process == nil {
-		return
-	}
-	if done == nil {
-		_ = cmd.Process.Kill()
-		return
-	}
 
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		_ = cmd.Process.Kill()
-		<-done
+	if cmd != nil && cmd.Process != nil {
+		if s.apiKey != "" {
+			_, _ = s.doAPI("POST", "/rest/system/shutdown", nil)
+		}
+		if done == nil {
+			_ = cmd.Process.Kill()
+		} else {
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				_ = cmd.Process.Kill()
+				<-done
+			}
+		}
 	}
 
 	// The child is confirmed dead at this point, so closing the job handle
-	// (which would kill any processes still in the job) is safe.
-	closeJobHandle(s.jobHandle)
-	s.jobHandle = 0
+	// (which terminates any lingering worker spawned by syncthing) is safe.
+	closeJobHandle(jobHandle)
+	s.wg.Wait()
+}
+
+func (s *syncthingRunner) restart(appCtx context.Context, onBefore, onAfter func()) {
+	if !atomic.CompareAndSwapInt32(&s.restarting, 0, 1) {
+		return
+	}
+	defer atomic.StoreInt32(&s.restarting, 0)
+
+	if onBefore != nil {
+		onBefore()
+	}
+
+	s.lifecycleMu.Lock()
+	s.stopLocked()
+	var startErr error
+	if appCtx.Err() == nil {
+		startErr = s.startLocked(appCtx, false)
+	}
+	s.lifecycleMu.Unlock()
+
+	if onAfter != nil {
+		onAfter()
+	}
+	if startErr != nil && appCtx.Err() == nil {
+		go showMessageBox("StarSync-LAN 重启失败", startErr.Error())
+	}
 }
 
 func (s *syncthingRunner) waitUntilReady(ctx context.Context, cmdDone <-chan struct{}) (string, error) {
@@ -274,23 +337,43 @@ func (s *syncthingRunner) applyStarSyncConfig(myID string, hubs []hubEntry, isHu
 	}
 
 	// 2. Ensure all hub devices (excluding self) are configured
+	peerHubSet := make(map[string]bool)
+	var peerHubIDs []string
+	for _, h := range hubs {
+		if strings.EqualFold(h.ID, myID) {
+			continue
+		}
+		upID := strings.ToUpper(h.ID)
+		if !peerHubSet[upID] {
+			peerHubSet[upID] = true
+			peerHubIDs = append(peerHubIDs, h.ID)
+		}
+	}
+
 	devices, _ := cfg["devices"].([]any)
 	existingDev := make(map[string]bool)
 	for _, d := range devices {
 		if dm, ok := d.(map[string]any); ok {
 			if id, _ := dm["deviceID"].(string); id != "" {
-				existingDev[strings.ToUpper(id)] = true
+				upID := strings.ToUpper(id)
+				existingDev[upID] = true
+				// On hubs, never enable autoAcceptFolders on any remote device
+				// (neither students nor peer hubs): the default folder is
+				// managed via REST API, while extra folders require explicit
+				// approval so unchecked devices are never silently re-added.
+				if isHub && !strings.EqualFold(id, myID) {
+					dm["autoAcceptFolders"] = false
+				}
 			}
 		}
 	}
 
-	var peerHubIDs []string
 	for i, h := range hubs {
 		if strings.EqualFold(h.ID, myID) {
 			continue
 		}
-		peerHubIDs = append(peerHubIDs, h.ID)
-		if existingDev[strings.ToUpper(h.ID)] {
+		upID := strings.ToUpper(h.ID)
+		if existingDev[upID] {
 			continue
 		}
 		addr := "dynamic"
@@ -301,9 +384,9 @@ func (s *syncthingRunner) applyStarSyncConfig(myID string, hubs []hubEntry, isHu
 			"deviceID":          h.ID,
 			"name":              fmt.Sprintf("Hub-%d", i+1),
 			"addresses":         []string{addr},
-			"autoAcceptFolders": true,
+			"autoAcceptFolders": !isHub,
 		})
-		existingDev[strings.ToUpper(h.ID)] = true
+		existingDev[upID] = true
 	}
 	cfg["devices"] = devices
 
@@ -477,7 +560,7 @@ func (s *syncthingRunner) acceptPendingDevices() {
 					"deviceID":          devID,
 					"name":              name,
 					"addresses":         []string{"dynamic"},
-					"autoAcceptFolders": true,
+					"autoAcceptFolders": false,
 				})
 				if _, err := s.doAPI("POST", "/rest/config/devices", payload); err == nil {
 					s.unsharedDevices[strings.ToUpper(devID)] = true
@@ -490,46 +573,65 @@ func (s *syncthingRunner) acceptPendingDevices() {
 		return
 	}
 
-	// Share existing folders with newly accepted LAN devices (retried on next tick if it fails)
-	fBody, err := s.doAPI("GET", "/rest/config/folders", nil)
+	// Share only the default folder with newly accepted LAN devices (retried on
+	// next tick if it fails). Using the per-folder endpoint avoids touching
+	// manually created folders in the GUI.
+	fBody, err := s.doAPI("GET", "/rest/config/folders/"+defaultFolderID, nil)
+	if err != nil {
+		if isAPIStatus(err, http.StatusNotFound) {
+			s.unsharedDevices = make(map[string]bool)
+		}
+		return
+	}
+	var fm map[string]any
+	if json.Unmarshal(fBody, &fm) != nil {
+		return
+	}
+	fDevs, _ := fm["devices"].([]any)
+	hasDev := make(map[string]bool)
+	for _, fd := range fDevs {
+		if fdm, ok := fd.(map[string]any); ok {
+			if id, _ := fdm["deviceID"].(string); id != "" {
+				hasDev[strings.ToUpper(id)] = true
+			}
+		}
+	}
+	changed := false
+	for newID := range s.unsharedDevices {
+		if !hasDev[newID] {
+			fDevs = append(fDevs, map[string]any{"deviceID": newID})
+			hasDev[newID] = true
+			changed = true
+		}
+	}
+	if !changed {
+		s.unsharedDevices = make(map[string]bool)
+		return
+	}
+	fm["devices"] = fDevs
+	updated, err := json.Marshal(fm)
 	if err != nil {
 		return
 	}
-	var folders []map[string]any
-	if json.Unmarshal(fBody, &folders) != nil {
-		return
-	}
-	for _, fm := range folders {
-		// Auto-sharing only applies to the default folder; folders added
-		// manually (via the GUI) keep whatever sharing the user configured,
-		// so unchecking a device there is never silently reverted.
-		fid, _ := fm["id"].(string)
-		if fid != defaultFolderID {
-			continue
-		}
-		fDevs, _ := fm["devices"].([]any)
-		hasDev := make(map[string]bool)
-		for _, fd := range fDevs {
-			if fdm, ok := fd.(map[string]any); ok {
-				if id, _ := fdm["deviceID"].(string); id != "" {
-					hasDev[strings.ToUpper(id)] = true
-				}
-			}
-		}
-		for newID := range s.unsharedDevices {
-			if !hasDev[newID] {
-				fDevs = append(fDevs, map[string]any{"deviceID": newID})
-			}
-		}
-		fm["devices"] = fDevs
-	}
-	updated, err := json.Marshal(folders)
-	if err != nil {
-		return
-	}
-	if _, err := s.doAPI("PUT", "/rest/config/folders", updated); err == nil {
+	if _, err := s.doAPI("PUT", "/rest/config/folders/"+defaultFolderID, updated); err == nil {
 		s.unsharedDevices = make(map[string]bool)
 	}
+}
+
+type apiError struct {
+	statusCode int
+	method     string
+	path       string
+	body       string
+}
+
+func (e *apiError) Error() string {
+	return fmt.Sprintf("API %s %s returned %d: %s", e.method, e.path, e.statusCode, e.body)
+}
+
+func isAPIStatus(err error, code int) bool {
+	var ae *apiError
+	return errors.As(err, &ae) && ae.statusCode == code
 }
 
 func (s *syncthingRunner) doAPI(method, path string, body []byte) ([]byte, error) {
@@ -556,7 +658,12 @@ func (s *syncthingRunner) doAPI(method, path string, body []byte) ([]byte, error
 		return nil, err
 	}
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("API %s %s returned %d: %s", method, path, resp.StatusCode, string(respBytes))
+		return nil, &apiError{
+			statusCode: resp.StatusCode,
+			method:     method,
+			path:       path,
+			body:       string(respBytes),
+		}
 	}
 	return respBytes, nil
 }
@@ -600,9 +707,10 @@ func readHubEntries(path string) ([]hubEntry, []string) {
 	if err != nil {
 		return nil, nil
 	}
+	content := strings.TrimPrefix(string(data), "\ufeff")
 	var hubs []hubEntry
 	var invalid []string
-	for _, rawLine := range strings.Split(string(data), "\n") {
+	for _, rawLine := range strings.Split(content, "\n") {
 		line := strings.TrimSpace(rawLine)
 		if idx := strings.Index(line, "#"); idx >= 0 {
 			line = strings.TrimSpace(line[:idx])

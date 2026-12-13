@@ -19,7 +19,7 @@ import (
 	"unsafe"
 )
 
-var appVersion = "v1.0.3"
+var appVersion = "v1.1.4"
 
 var (
 	kernel32 = syscall.NewLazyDLL("kernel32.dll")
@@ -122,6 +122,10 @@ const (
 	cmdExit        = 1003
 	cmdTutorial    = 1004
 	cmdCheckUpdate = 1005
+	cmdRestart     = 1006
+
+	defaultTrayTip    = "StarSync-LAN (双击打开管理界面)"
+	restartingTrayTip = "StarSync-LAN (正在重启...)"
 
 	tutorialURL   = "https://xbkjz.cn/posts/2026/12-07-starsync-lan-tutorial/"
 	downloadMirror = "https://files.xbkjz.cn/apps/starsync-lan/"
@@ -496,6 +500,7 @@ type ioCounters struct {
 
 type jobObjectExtendedLimitInformation struct {
 	BasicLimitInformation jobObjectBasicLimitInformation
+	basicPad              jobObjectBasicTailPad
 	IoInfo                ioCounters
 	ProcessMemoryLimit    uintptr
 	JobMemoryLimit        uintptr
@@ -620,17 +625,45 @@ func setAutoStart(enable bool, exePath string) error {
 	return nil
 }
 
+func noAutoStartMarkerPath(dataDir string) string {
+	return filepath.Join(dataDir, ".no-autostart")
+}
+
+// syncAutoStartPreference keeps the Run registry path up to date if the
+// portable folder was moved, and enables auto-start by default unless the
+// user explicitly unchecked it in the tray menu.
+func syncAutoStartPreference(exePath, dataDir string) {
+	current := getAutoStartValue()
+	expected := expectedAutoStartValue(exePath)
+	marker := noAutoStartMarkerPath(dataDir)
+
+	if strings.TrimSpace(current) != "" {
+		if !strings.EqualFold(current, expected) {
+			_ = setAutoStart(true, exePath)
+		}
+		return
+	}
+
+	if _, err := os.Stat(marker); os.IsNotExist(err) {
+		_ = setAutoStart(true, exePath)
+	}
+}
+
 type trayApp struct {
-	hwnd      uintptr
-	icon      uintptr
-	exePath   string
-	onOpenUI  func()
-	onExit    func()
-	exitOnce  sync.Once
+	hwnd              uintptr
+	icon              uintptr
+	exePath           string
+	noAutoStartMarker string
+	onOpenUI          func()
+	onRestart         func(setTip func(string))
+	onExit            func()
+	exitOnce          sync.Once
+	closed            int32
 }
 
 func (a *trayApp) shutdown() {
 	a.exitOnce.Do(func() {
+		atomic.StoreInt32(&a.closed, 1)
 		a.removeTrayIcon()
 		if a.onExit != nil {
 			a.onExit()
@@ -638,14 +671,16 @@ func (a *trayApp) shutdown() {
 	})
 }
 
-func runTray(iconPath, exePath string, onOpenUI, onExit func()) {
+func runTray(iconPath, exePath, noAutoStartMarker string, onOpenUI func(), onRestart func(setTip func(string)), onExit func()) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
 	app := &trayApp{
-		exePath:  exePath,
-		onOpenUI: onOpenUI,
-		onExit:   onExit,
+		exePath:           exePath,
+		noAutoStartMarker: noAutoStartMarker,
+		onOpenUI:          onOpenUI,
+		onRestart:         onRestart,
+		onExit:            onExit,
 	}
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
@@ -658,7 +693,7 @@ func runTray(iconPath, exePath string, onOpenUI, onExit func()) {
 
 	wndProc := syscall.NewCallback(func(hwnd uintptr, uMsg uint32, wParam, lParam uintptr) uintptr {
 		if wmTaskbarCreated != 0 && uintptr(uMsg) == wmTaskbarCreated {
-			app.addTrayIcon("StarSync-LAN (双击打开管理界面)")
+			app.addTrayIcon(defaultTrayTip)
 			return 0
 		}
 		switch uMsg {
@@ -679,12 +714,22 @@ func runTray(iconPath, exePath string, onOpenUI, onExit func()) {
 					app.onOpenUI()
 				}
 			case cmdAutoStart:
-				enabled := isAutoStartEnabled()
-				_ = setAutoStart(!enabled, app.exePath)
+				enable := !isAutoStartEnabled()
+				if setAutoStart(enable, app.exePath) == nil {
+					if enable {
+						_ = os.Remove(app.noAutoStartMarker)
+					} else {
+						_ = os.WriteFile(app.noAutoStartMarker, []byte("disabled\n"), 0644)
+					}
+				}
 			case cmdTutorial:
 				openExternalURL(tutorialURL)
 			case cmdCheckUpdate:
 				go checkForUpdates()
+			case cmdRestart:
+				if app.onRestart != nil {
+					go app.onRestart(app.setTrayTip)
+				}
 			case cmdExit:
 				app.shutdown()
 				procPostQuitMessage.Call(0)
@@ -722,7 +767,7 @@ func runTray(iconPath, exePath string, onOpenUI, onExit func()) {
 		0, 0, hInst, 0,
 	)
 	app.hwnd = hwnd
-	app.addTrayIcon("StarSync-LAN (双击打开管理界面)")
+	app.addTrayIcon(defaultTrayTip)
 
 	var m msg
 	for {
@@ -748,6 +793,20 @@ func (a *trayApp) addTrayIcon(tip string) {
 	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&nid)))
 }
 
+func (a *trayApp) setTrayTip(tip string) {
+	if atomic.LoadInt32(&a.closed) != 0 || a.hwnd == 0 {
+		return
+	}
+	var nid notifyIconDataW
+	nid.cbSize = uint32(unsafe.Sizeof(nid))
+	nid.hWnd = a.hwnd
+	nid.uID = 1
+	nid.uFlags = nifTip
+	u16, _ := syscall.UTF16FromString(tip)
+	copy(nid.szTip[:], u16)
+	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&nid)))
+}
+
 func (a *trayApp) removeTrayIcon() {
 	var nid notifyIconDataW
 	nid.cbSize = uint32(unsafe.Sizeof(nid))
@@ -767,6 +826,7 @@ func (a *trayApp) showContextMenu(hwnd uintptr) {
 	autoText, _ := syscall.UTF16PtrFromString("开机自启动")
 	tutText, _ := syscall.UTF16PtrFromString("使用教程")
 	updText, _ := syscall.UTF16PtrFromString(fmt.Sprintf("检查更新 (%s)", appVersion))
+	restartText, _ := syscall.UTF16PtrFromString("重启 StarSync")
 	exitText, _ := syscall.UTF16PtrFromString("退出 StarSync")
 
 	procAppendMenuW.Call(hMenu, mfString, cmdOpenUI, uintptr(unsafe.Pointer(openText)))
@@ -778,6 +838,7 @@ func (a *trayApp) showContextMenu(hwnd uintptr) {
 	procAppendMenuW.Call(hMenu, mfString, cmdTutorial, uintptr(unsafe.Pointer(tutText)))
 	procAppendMenuW.Call(hMenu, mfString, cmdCheckUpdate, uintptr(unsafe.Pointer(updText)))
 	procAppendMenuW.Call(hMenu, mfSeparator, 0, 0)
+	procAppendMenuW.Call(hMenu, mfString, cmdRestart, uintptr(unsafe.Pointer(restartText)))
 	procAppendMenuW.Call(hMenu, mfString, cmdExit, uintptr(unsafe.Pointer(exitText)))
 
 	var pt point
