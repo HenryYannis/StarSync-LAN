@@ -16,8 +16,8 @@ A lightweight, zero-config, Multi-Hub Star Topology LAN file sync wrapper built 
 
 Traditional full-mesh P2P sync tools (such as VerySync or Resilio Sync, or manually full-meshed Syncthing setups) connect every device to every other device (**Full Mesh**). With $N$ devices on a shared Wi-Fi network, peer connections scale quadratically as $\frac{N(N-1)}{2}$:
 
-- **35 PCs in Full Mesh** = **595** peer-to-peer connections, constant keepalive and index-sync fan-out across all peers, double Wi-Fi airtime consumption (`PC-A -> Router -> PC-B`), and consumer/ISP router airtime and forwarding saturation.
-- **35 PCs in StarSync-LAN (3-Hub Star)** = **99** connections (~100 links), zero peer-to-peer links among leaf nodes to cut wireless contention and router load, and high availability even if one hub is powered off.
+- **35 PCs in Full Mesh** = **595** peer-to-peer connections, constant keepalive and index-sync fan-out across all peers, double Wi-Fi airtime consumption (`PC-A -> Router -> PC-B`), which can strain older consumer routers and cause lag or drops for everyone on the network.
+- **35 PCs in StarSync-LAN (3-Hub Star)** = **99** connections (~100 links), zero peer-to-peer links among leaf nodes to cut wireless contention and router load, and high availability even if one hub is powered off. **To actually cut Wi-Fi airtime**, keep hubs wired to the router: the source then uploads a single copy for the hubs to redistribute, roughly halving airtime versus full mesh — savings are limited if the hubs are on Wi-Fi too.
 
 ```text
   Traditional Full Mesh (595 links)        StarSync-LAN Multi-Hub Star (~100 links)
@@ -40,7 +40,9 @@ Traditional full-mesh P2P sync tools (such as VerySync or Resilio Sync, or manua
 
 > 📌 **Default vs. Extra Folder Sharing Rules (By Design, Not a Bug)**:
 > - **Default shared folder (`starsync-shared`)**: Intended for fleet-wide zero-config sync. Hubs automatically share it with all paired devices and re-ensure missing devices on startup—**do not use the default folder if you want to exclude specific devices**.
-> - **Manually added extra folders (e.g., teacher-only or group folders)**: **Never** auto-shared fleet-wide. Hubs keep "Auto Accept Folders" disabled, so a receiving hub must click **Add** once in the Web UI to accept a new extra folder, and unchecking any device on a hub stays permanent without bouncing back. *(Leaf PCs still auto-accept folders shared by hubs so teachers can push extra folders to selected students without manual clicks on student PCs.)*
+> - **Manually added extra folders (e.g., admin-only or group folders)**: **Never** auto-shared fleet-wide. Hubs keep "Auto Accept Folders" disabled, so a receiving hub must click **Add** once in the Web UI to accept a new extra folder, and unchecking any device on a hub stays permanent without bouncing back. *(Leaf PCs still auto-accept folders shared by hubs so admins can push extra folders to selected members without manual clicks on those leaf PCs.)*
+> - **Where extra folders land on leaf PCs**: Extra folders auto-accepted by leaf PCs are placed according to Syncthing's **Default Folder Path**, which defaults to that PC's user profile directory (e.g., `C:\<LeafPC-Username>\<Folder Name>`) — **not** inside the sync folder chosen at first run. To keep them in one place, change it in the leaf PC's Web UI under **Actions → Settings → General → Default Folder Path**; auto-accepted folders will then be created under that path (affects newly accepted folders only).
+> - **Existing folder paths cannot be edited in the Web UI**: Syncthing locks the path of an already-created folder (the path field is read-only when editing). To relocate a folder on a given PC: move the files to the new location first, remove the folder in the Web UI (this **does not** delete any files on disk), then re-add it with the **same folder ID** and re-tick the shared devices; other devices re-connect automatically by ID with nothing re-transferred.
 
 ---
 
@@ -62,7 +64,7 @@ Traditional full-mesh P2P sync tools (such as VerySync or Resilio Sync, or manua
 
 ## Tray Controls & Portable Layout
 
-- **Double-click tray icon**: Opens `http://127.0.0.1:8384` in your default browser to inspect connected devices, sync progress, or change the synced folder path.
+- **Double-click tray icon**: Opens `http://127.0.0.1:8384` in your default browser to inspect connected devices and sync progress, or to add/remove synced folders and adjust sharing (existing folder paths cannot be changed — see the note above).
 - **Right-click tray menu**:
   - `打开管理界面 (127.0.0.1:8384)` — Open Web UI
   - `开机自启动` — Toggle auto-start on Windows boot (manual opt-out persists across launches)
